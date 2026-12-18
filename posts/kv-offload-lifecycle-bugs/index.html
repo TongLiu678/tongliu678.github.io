@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Five Lifecycle Bug Classes in LLM KV Offloading — Tong Liu</title>
+  <meta name="description" content="A cross-codebase analysis of KV offload lifecycle bugs in vLLM, LMCache, SGLang, NVIDIA NIXL, and Mooncake, and the unified I1–I5 conformance contract.">
+  <link rel="stylesheet" href="../../assets/style.css">
+</head>
+<body>
+  <div class="container">
+    <header class="site-header">
+      <nav class="site-nav">
+        <a class="brand" href="../../">← Tong Liu (刘通)</a>
+        <div class="lang-switch">
+          <span><strong>English</strong></span>
+          <span>·</span>
+          <a href="zh/">中文版</a>
+        </div>
+      </nav>
+      <h1>Five Lifecycle Bug Classes in LLM KV Offloading (vLLM, LMCache, SGLang, NIXL, Mooncake) — and a Unified Conformance Contract</h1>
+      <p class="meta-line">
+        Tong Liu · December 18, 2026 ·
+        <span class="tag">vLLM</span>
+        <span class="tag">LMCache</span>
+        <span class="tag">SGLang</span>
+        <span class="tag">NVIDIA NIXL</span>
+        <span class="tag">Mooncake</span>
+      </p>
+    </header>
+
+    <main>
+      <p>
+        As LLM serving engines move KV cache across GPU HBM, host DRAM, local NVMe, object stores, and peer nodes over RDMA/NIXL, a surprising share of production-grade failures do not happen in attention or quantization kernels. They happen in the <strong>scheduler–worker lifecycle</strong>: the narrow state machine that allocates slots, pins prefix blocks, issues async DMA, handles zero-hit fallbacks, survives priority preemption, and drains in-flight transfers on <code>reset()</code>.
+      </p>
+      <p>
+        Over the past few months of reading code, writing patches, and reviewing PRs across <strong>vLLM</strong>, <strong>LMCache</strong>, <strong>SGLang</strong>, <strong>NVIDIA NIXL</strong>, and <strong>Mooncake</strong>, the same five structural bug classes kept reappearing independently across different architectures and teams. This post catalogs all five classes with concrete upstream fixes and review findings, and summarizes the pure-CPU <strong>Unified Lifecycle Contract (I1–I5)</strong> proposed in <a href="https://github.com/vllm-project/vllm/issues/74139">vLLM RFC #74139</a>.
+      </p>
+
+      <div class="callout">
+        <p><strong>Core observation:</strong> Most KV-offload bugs are not backend transport bugs—they are <em>state-conservation bugs</em> at asynchronous boundaries where two components disagree on who currently owns a block, pin, read lock, or hash entry.</p>
+      </div>
+
+      <h2>1. Zero-Hit &amp; Early-Return Pin/Lock Leaks</h2>
+      <p>
+        Lookup and load planning are typically split across multiple scheduler or SDK calls: <em>discover</em> hits, <em>pin/lock</em> the hit prefix, <em>allocate</em> destination slots, and only then <em>transfer</em>. Whenever a request takes an early exit between discovery and transfer, those temporary pins or read locks silently stay pinned until TTL expiry—or forever.
+      </p>
+      <ul>
+        <li>
+          <strong>vLLM (<code>OffloadingConnectorScheduler</code>, <a href="https://github.com/vllm-project/vllm/pull/73351">#73351</a>, merged):</strong>
+          After <code>#71362</code>, <code>get_num_new_matched_tokens()</code> called <code>manager.commit_hits()</code> as soon as hits were found (populating <code>req_status.load_sources</code> and pinning readable chunks via <code>commit_pins</code>). If a subsequent scheduling step saw zero usable hits or <code>update_state_after_alloc()</code> dropped the hit, the previously staged <code>_release_plan</code> state was never released—leaking CPU/tier pins across requests.
+        </li>
+        <li>
+          <strong>LMCache (<code>LMCacheSDKContext</code>, <a href="https://github.com/LMCache/LMCache/pull/7405">#7405</a>, open):</strong>
+          Once <code>_await_lookup_result()</code> or <code>wait_for_lookup()</code> consumes a positive lookup result, <code>LookupModule</code> pops the prefetch job so <code>END_SESSION</code> intentionally leaves L1 read locks held for the upcoming transfer. However, three non-transfer exit paths—<code>lookup()</code> returning <code>hit_tokens &gt; 0</code>, <code>retrieve()</code>'s short-hit early return, and sliding-window mismatch early returns—ended the session without releasing those read locks. Under memory pressure, L1 clear skips locked chunks, starving the very next prefill.
+        </li>
+        <li>
+          <strong>LMCache (CacheBlend <code>cb_unified_lookup</code>, <a href="https://github.com/LMCache/LMCache/pull/7495">#7495</a>, review catch):</strong>
+          Even when cleanup exists, TOCTOU races reopen the leak: if <code>SessionManager.remove(rid)</code> runs between deleting <code>self._cb_jobs[rid]</code> and calling <code>job.session.record_prefetch_result(..., dict(job.prefix_l1_owners))</code>, the abandon handler sees neither an active job nor recorded session owners, stranding <code>prefix_l1_owners</code> until read-lock TTL. Re-checking session liveness immediately after recording closes the window cleanly.
+        </li>
+      </ul>
+
+      <h2>2. Exception &amp; Teardown Cleanup Gaps</h2>
+      <p>
+        Happy-path resource release is usually tested; exception and teardown paths are where handles, staging bytes, and block leases vanish.
+      </p>
+      <ul>
+        <li>
+          <strong>vLLM (NIXL Object Store Tier, <a href="https://github.com/vllm-project/vllm/pull/73333">#73333</a>, merged):</strong>
+          <code>ObjectStoreSecondaryTierManager._submit_transfer</code> checked sentinel return values across four NIXL calls (<code>register_memory</code>, <code>prep_xfer_dlist</code>, <code>make_prepped_xfer</code>, <code>transfer</code>) without a <code>try/except</code> guard. An exception mid-submission leaked <code>files_desc</code>, <code>obj_handle</code>, and <code>xfer_handle</code> and never queued <code>JobResult(..., success=False)</code>.
+        </li>
+        <li>
+          <strong>vLLM (P2P Tier Teardown, <a href="https://github.com/vllm-project/vllm/pull/73298">#73298</a>, open):</strong>
+          <code>ServerRole.close()</code> and <code>P2PSession.poll()</code>'s abort drain could leave or misreport <code>_pending_store_results</code>, causing successful uncollected stores during teardown to either vanish or fire false failed-store backpressure signals.
+        </li>
+        <li>
+          <strong>LMCache (<code>SerdeL2AdapterWrapper</code>, <a href="https://github.com/LMCache/LMCache/pull/7358">#7358</a>, open):</strong>
+          In <code>_drain_serialize</code>, the return dictionary from <code>finish_write_and_reserve_read(state.temp_keys, ...)</code> was ignored. If a temp staging key's <code>write_ttl_seconds</code> expired while serialization was in flight, the wrapper kept proceeding instead of aborting the inner store and reclaiming staging space.
+        </li>
+        <li>
+          <strong>Mooncake (<code>MooncakeConnectorWorker</code>, <a href="https://github.com/kvcache-ai/Mooncake/pull/6308">#6308</a>, open):</strong>
+          Two producer-side lifecycle bugs: (1) a same-step <code>allocate</code> + <code>finish</code> could skip the empty pre-alloc entry and raise <code>KeyError</code> in <code>record_send_reqs()</code>, stalling the background sender coroutine; (2) <code>send_kv_to_decode()</code> set <code>expire_time = float("inf")</code> before <code>batch_transfer_sync_write()</code> without restoring finite TTLs on failure, permanently pinning producer GPU blocks.
+        </li>
+        <li>
+          <strong>NVIDIA NIXL (Store Batch Callbacks, <a href="https://github.com/ai-dynamo/nixl/pull/2919">#2919</a>, merged):</strong>
+          Added batch regression coverage ensuring an exception inside a per-item copy callback in <code>upsert_many</code> marks only the failing item <code>COPY_FAILED</code> while surrounding items complete cleanly.
+        </li>
+      </ul>
+
+      <h2>3. Capacity Accounting vs. Set-Membership &amp; Deletion Races</h2>
+      <p>
+        Eviction policies and block pools maintain redundant views of capacity (free queues, integer counters, hold sets, ARC lists <code>T1/T2/B1/B2</code>). Under concurrent sharing or active holds, those views drift apart.
+      </p>
+      <ul>
+        <li>
+          <strong>vLLM (<code>BlockPool</code> reuse holds, <a href="https://github.com/vllm-project/vllm/pull/73380#issuecomment-7624155399">#73380 review</a>):</strong>
+          <code>BlockPool.get_num_free_blocks()</code> subtracted <code>len(self._reuse_holds)</code> unconditionally. Once a held block was re-touched (<code>ref_cnt &gt; 0</code>), it had already been removed from <code>free_block_queue</code>—so subtracting it again double-counted the block, driving <code>get_num_free_blocks() &lt; 0</code> and <code>get_usage() &gt; 1.0</code>.
+        </li>
+        <li>
+          <strong>LMCache (<code>NativeConnectorL2Adapter.delete</code>, <a href="https://github.com/LMCache/LMCache/pull/7235">#7235</a>, merged):</strong>
+          <code>delete()</code> needed to skip read-locked keys rather than deleting backing storage out from under an active reader.
+        </li>
+        <li>
+          <strong>vLLM (<code>ARCCachePolicy._running</code>, <a href="https://github.com/vllm-project/vllm/pull/72328">#72328</a>, merged) &amp; LMCache (<code>ARCEvictionPolicy</code>, <a href="https://github.com/LMCache/LMCache/pull/7236">#7236</a>, merged):</strong>
+          In vLLM, tracking only a single unfinished owner per T1 key broke tail-first eviction when two running requests shared a prefix and the original writer finished first. In LMCache, <code>on_keys_reserved()</code> unconditionally pushed ghost-hit keys from <code>B1</code>/<code>B2</code> into <code>T1</code> instead of promoting them to <code>T2</code>.
+        </li>
+      </ul>
+
+      <h2>4. <code>reset()</code> / Preemption vs. Late Async Completions &amp; Uncomputed Hashes</h2>
+      <p>
+        Synchronous scheduler decisions happen <em>before</em> model forward passes or async DMA transfers complete. When preemption or <code>reset_prefix_cache()</code> runs in between, stale hashes and stale callbacks collide with newly allocated blocks.
+      </p>
+      <ul>
+        <li>
+          <strong>vLLM (Same-Step Priority Preemption, <a href="https://github.com/vllm-project/vllm/pull/73405">#73405</a>, merged):</strong>
+          Under <code>SchedulingPolicy.PRIORITY</code>, <code>Scheduler.schedule()</code> allocates blocks and immediately inserts completed block hashes into <code>BlockPool.cached_block_hash_to_block</code> before the forward pass. If a higher-priority request runs out of blocks later in the <em>same</em> scheduling step and preempts that newly scheduled request, the uncomputed blocks remained hashed in the prefix cache—causing silent output corruption and cross-request KV leakage (independently reproduced on H200). Fix: evict unmaterialized cached blocks past <code>num_computed_tokens</code> on same-step preemption (with Rust KV manager parity mapped out in <a href="https://github.com/vllm-project/vllm/pull/72882">#72882</a>).
+        </li>
+        <li>
+          <strong>vLLM (<code>reset()</code> vs. Late DMA Callbacks, <a href="https://github.com/vllm-project/vllm/pull/73380#issuecomment-7624155399">#73380 review</a> &amp; <a href="https://github.com/vllm-project/vllm/pull/74239">#74239</a>, open):</strong>
+          Clearing hold tracking on <code>reset()</code> while async DMA transfers were still in flight caused late completion callbacks to fall back to a second <code>free_blocks()</code> call (<code>ref_cnt == -1</code>). PR <code>#74239</code> locks down shared reader pins and stale store reports across resets.
+        </li>
+        <li>
+          <strong>LMCache (Expired SHM Records, <a href="https://github.com/LMCache/LMCache/pull/7529">#7529</a>, open):</strong>
+          <code>ShmTransferStrategy</code> retained full <code>IPCCacheServerKey</code> entries in <code>_pending_shm_writes</code> / <code>_pending_shm_reads</code> even after L1 write/read leases expired, leaking memory unless swept by lease TTL.
+        </li>
+      </ul>
+
+      <h2>5. Multi-Tier Residency, Hybrid Windows &amp; Epoch-Taint Drift</h2>
+      <p>
+        Hybrid models (full attention + sliding-window attention / Mamba), multi-tier promotion, and online RL weight updates introduce subtle partial-prefix invariants.
+      </p>
+      <ul>
+        <li>
+          <strong>vLLM (<code>OffloadingEventsTracker</code>, <a href="https://github.com/vllm-project/vllm/pull/72419">#72419</a>, merged):</strong>
+          Fixed three coupled metadata drops on partial-tail and bridge-chunk <code>HIT_PENDING</code> lookup paths during secondary-tier promotion and concurrent stores.
+        </li>
+        <li>
+          <strong>vLLM (Weight Epoch Tainting, <a href="https://github.com/vllm-project/vllm/pull/73499#issuecomment-7713451994">#73499 review</a>):</strong>
+          During online RL weight updates, a mid-prefill switch <code>v1 -&gt; unversioned -&gt; v1</code> (or <code>v1 -&gt; v2 -&gt; v1</code>) could re-tag mixed-weight blocks as pure <code>v1</code> unless <code>kv_epoch_mixed</code> tainting stays sticky until <code>num_computed_tokens == 0</code>.
+        </li>
+        <li>
+          <strong>SGLang (HiCache Hybrid L3 Backends, <a href="https://github.com/sgl-project/sglang/pull/55857">#55857</a>, open):</strong>
+          With <code>PoolHitPolicy.TRAILING_PAGES</code> side pools (Mamba/SWA), taking <code>min(boundary)</code> across pools is wrong when valid restore checkpoints are non-contiguous sets (e.g., Pool 1 has <code>{1, 3}</code> and Pool 2 has <code>{2, 3}</code>; the true maximum intersection is <code>3</code>, not <code>min</code>). Aligning all L3 backends to intersect <code>restorable_prefix_pages</code> fixes cross-rank synchronization.
+        </li>
+      </ul>
+
+      <h2>The Unified Lifecycle Contract (I1–I5)</h2>
+      <p>
+        Finding these bugs one PR at a time does not scale. Every backend (<code>OffloadingConnector</code>, <code>P2P</code>, <code>NIXL</code>, <code>LMCache</code>, <code>Mooncake</code>) passes through the same abstract lifecycle state machine:
+      </p>
+
+<pre><code>  [Free] ──allocate──&gt; [Allocated / Uncomputed]
+    ▲                         │
+    │               pin / hold / prepare_store
+    │                         ▼
+    │                 [In-Flight Async DMA] ──reset() / abort()──&gt; [Draining / Tainted]
+    │                    │            │                                    │
+    └────unpin / free────┴──complete──┴────late / duplicate callback───────┘
+                      (idempotent; ref_cnt &gt;= 0; all leaks == 0)</code></pre>
+
+      <p>
+        In <a href="https://github.com/vllm-project/vllm/issues/74139">vLLM RFC #74139</a> and the Phase 1 pure-CPU conformance harness (<a href="https://github.com/vllm-project/vllm/pull/74929">#74929</a>), we distilled these bug classes into five backend-agnostic invariants that run in <strong>&lt; 2 seconds on CPU</strong> with zero GPUs or model weights required:
+      </p>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>Invariant</th>
+              <th>Exact Contract &amp; What It Catches</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>I1</strong></td>
+              <td>Zero-Hit &amp; Exception Conservation</td>
+              <td>Zero-hit fallbacks and submission failures release 100% of staged plans, pins, locks, and handles (<code>pending_plans == 0</code>, <code>leaked_handles == 0</code>).</td>
+            </tr>
+            <tr>
+              <td><strong>I2</strong></td>
+              <td>Subset-Safe Capacity Accounting</td>
+              <td><code>1 + in_use + held + free == total_blocks</code> and <code>free &gt;= 0</code> hold at every step (with <code>held == 0</code> when no copy hold is active), including when held blocks are re-touched.</td>
+            </tr>
+            <tr>
+              <td><strong>I3</strong></td>
+              <td>Reset / Abort vs. Late-Callback Idempotency</td>
+              <td>Late or duplicate worker completions after <code>reset()</code> or abort never drive <code>ref_cnt &lt; 0</code> or corrupt subsequent re-allocations of the same <code>block_id</code>.</td>
+            </tr>
+            <tr>
+              <td><strong>I4</strong></td>
+              <td>Epoch-Taint Monotonicity</td>
+              <td>A request spanning multiple weight epochs remains tainted until <code>num_computed_tokens == 0</code>, even if the engine switches back to the original epoch ID.</td>
+            </tr>
+            <tr>
+              <td><strong>I5</strong></td>
+              <td>Quiesce-Complete Randomized Fuzzing</td>
+              <td>Multi-seed randomized interleavings of allocate, touch, hold, out-of-order complete/fail, zero-hit, and reset assert I1–I3 after every op and full quiescence after a zero-token step.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2>Why Pure-CPU Randomized Conformance Wins</h2>
+      <p>
+        Multi-node GPU CI catches throughput regressions too late and rarely hits rare interleavings—like a priority preemption landing in the exact same scheduler step as block allocation, or a session removal landing between <code>_cb_jobs.pop()</code> and <code>record_prefetch_result()</code>. A fast, deterministic CPU state-machine harness lets every connector author run hundreds of adversarial seeds on every commit before touching a single GPU.
+      </p>
+      <p>
+        Next, I am working on landing Phase 1 (<a href="https://github.com/vllm-project/vllm/pull/74929">#74929</a>) and expanding Phase 2 coverage for hybrid multi-group configs, disk backends, and <code>NIXL</code> / <code>LMCacheConnectorV1</code>, alongside packaging a lightweight, framework-agnostic KV-lifecycle property-testing kit so teams outside vLLM can reuse the same state-machine invariants.
+      </p>
+    </main>
+
+    <footer class="site-footer">
+      <a href="../../">← Back to Homepage</a> · <a href="zh/">阅读中文版</a> · <a href="https://github.com/TongLiu678">GitHub (@TongLiu678)</a>
+    </footer>
+  </div>
+</body>
+</html>

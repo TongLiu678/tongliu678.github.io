@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tong Liu (刘通) — LLM Inference Systems, AI Agents &amp; Formal Co-Design</title>
+  <meta name="description" content="Tong Liu (刘通) — Ph.D. Student at CAS, M.Eng. Tsinghua. Working on LLM Inference Systems (vLLM, LMCache, NIXL), AI Agents, and Hardware &amp; Formal Co-Design.">
+  <link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+  <div class="container">
+    <header class="site-header">
+      <nav class="site-nav">
+        <a class="brand" href="./">Tong Liu (刘通)</a>
+        <div class="links">
+          <a href="#writing">Writing</a>
+          <a href="#upstream">Upstream Work</a>
+          <a href="#publications">Publications</a>
+          <a href="https://github.com/TongLiu678">GitHub</a>
+        </div>
+      </nav>
+      <h1>Tong Liu (刘通)</h1>
+      <p class="subtitle">
+        Ph.D. Student, Chinese Academy of Sciences (CAS) · M.Eng., Tsinghua University
+      </p>
+      <p class="meta-line">
+        Focus: <strong>LLM Inference Systems</strong> (<code>vLLM</code> / <code>LMCache</code> / <code>NVIDIA NIXL</code>) ·
+        <strong>AI Agents &amp; Multi-Machine Scheduling</strong> ·
+        <strong>Hardware &amp; Formal Co-Design</strong> (<code>Lean 4</code> / EDA)
+      </p>
+      <p class="meta-line">
+        <a href="https://github.com/TongLiu678">github.com/TongLiu678</a> ·
+        <code>tongliu6556@gmail.com</code> ·
+        <code>lt20@tsinghua.org.cn</code>
+      </p>
+      <blockquote>
+        I build tools for running AI agents across machines and making distributed LLM KV-cache systems provably reliable under preemption, reset, and async failure.
+      </blockquote>
+    </header>
+
+    <main>
+      <section id="writing">
+        <h2>Writing</h2>
+        <div class="post-card">
+          <h3>
+            <a href="posts/kv-offload-lifecycle-bugs/">
+              Five Lifecycle Bug Classes in LLM KV Offloading (vLLM, LMCache, SGLang, NIXL, Mooncake) — and a Unified Conformance Contract
+            </a>
+          </h3>
+          <p class="meta-line">
+            December 2026 · Deep Dive ·
+            <a href="posts/kv-offload-lifecycle-bugs/">English</a> ·
+            <a href="posts/kv-offload-lifecycle-bugs/zh/">中文版</a>
+          </p>
+          <p>
+            A cross-codebase synthesis of scheduler/worker lifecycle bugs caught across five LLM inference and KV-transfer systems—covering pin/lock leaks, exception teardown gaps, capacity accounting drift, <code>reset()</code> vs. late DMA races, and epoch-taint bugs—together with the I1–I5 conformance contract from vLLM RFC <code>#74139</code>.
+          </p>
+        </div>
+      </section>
+
+      <section id="upstream">
+        <h2>Selected Upstream Work</h2>
+        <p>
+          <strong>13 merged PRs across 6 open-source repositories</strong>, <strong>2 vLLM design RFCs</strong>, and <strong>13+ confirmed code-review fixes</strong>:
+        </p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Project</th>
+                <th>Merged PRs &amp; RFCs</th>
+                <th>Focus</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>vLLM</strong></td>
+                <td>
+                  <a href="https://github.com/vllm-project/vllm/pull/73405">#73405</a>,
+                  <a href="https://github.com/vllm-project/vllm/pull/72328">#72328</a>,
+                  <a href="https://github.com/vllm-project/vllm/pull/72419">#72419</a>,
+                  <a href="https://github.com/vllm-project/vllm/pull/73333">#73333</a>,
+                  <a href="https://github.com/vllm-project/vllm/pull/73351">#73351</a><br>
+                  RFCs <a href="https://github.com/vllm-project/vllm/issues/74139">#74139</a>,
+                  <a href="https://github.com/vllm-project/vllm/issues/74140">#74140</a>
+                </td>
+                <td>Priority preemption uncomputed-block eviction (H200-reproduced), shared T1 ARC prefix tracking, <code>HIT_PENDING</code> event residency, NIXL handle cleanup, zero-hit plan release, and KV offload conformance suite (<a href="https://github.com/vllm-project/vllm/pull/74929">#74929</a>).</td>
+              </tr>
+              <tr>
+                <td><strong>LMCache</strong></td>
+                <td>
+                  <a href="https://github.com/LMCache/LMCache/pull/7236">#7236</a>,
+                  <a href="https://github.com/LMCache/LMCache/pull/7235">#7235</a>
+                </td>
+                <td>ARC ghost-hit promotion on reservation, locked-key protection in <code>NativeConnectorL2Adapter.delete</code>, SDK read-lock leak fixes (<a href="https://github.com/LMCache/LMCache/pull/7405">#7405</a>), and CacheBlend TOCTOU reviews (<a href="https://github.com/LMCache/LMCache/pull/7495">#7495</a>).</td>
+              </tr>
+              <tr>
+                <td><strong>NVIDIA NIXL</strong></td>
+                <td><a href="https://github.com/ai-dynamo/nixl/pull/2919">#2919</a></td>
+                <td>Per-item copy callback failure isolation test coverage for <code>upsert_many</code> in the Python Store bindings.</td>
+              </tr>
+              <tr>
+                <td><strong>Lean Physlib</strong></td>
+                <td>
+                  <a href="https://github.com/leanprover-community/physlib/pull/2325">#2325</a>,
+                  <a href="https://github.com/leanprover-community/physlib/pull/2374">#2374</a>
+                </td>
+                <td>Formalized bundled <code>StokesVector</code> and polarization cone properties (26 lemmas) in Lean 4; lint cleanup across 18 modules.</td>
+              </tr>
+              <tr>
+                <td><strong>EwokOS</strong></td>
+                <td>
+                  <a href="https://github.com/MisaZhu/ewokos.hardwares/pull/41">#41</a>,
+                  <a href="https://github.com/MisaZhu/ewokos.hardwares/pull/43">#43</a>,
+                  <a href="https://github.com/MisaZhu/ewokos.projects/pull/21">#21</a>
+                </td>
+                <td>Hardened <code>gpud</code> VA bounds, compute payload validation, SSBO snapshotting, and KUDA host 46-API conformance suite.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="publications">
+        <h2>Selected Publications</h2>
+        <ul>
+          <li>
+            Yang, J., Pan, T., <strong>Liu, T.</strong>, et al.
+            <em>Angular-Inertia Regulated Stable and Nanoscale Sensing of Single Molecules Using Nanopore-In-A-Tube.</em>
+            <strong>Advanced Materials</strong>, 2025, 37(2), 2400018 (Back Cover).
+            <a href="https://doi.org/10.1002/adma.202400018">DOI</a>
+          </li>
+          <li>
+            <strong>Liu, T.</strong>, Yu, S., Zhu, X., et al.
+            <em>In-situ Detection Method for Microplastics in Water by Polarized Light Scattering.</em>
+            <strong>Frontiers in Marine Science</strong>, 2021, 8, 739683 (First Author, 51 citations).
+            <a href="https://doi.org/10.3389/fmars.2021.739683">DOI</a>
+          </li>
+          <li>
+            <strong>Liu, T.</strong>
+            <em>Simultaneous Measurement of Polarization and Excitation-Emission Spectrum of Suspended Particles in Water.</em>
+            <strong>arXiv:2410.22786</strong>, 2024.
+            <a href="https://arxiv.org/abs/2410.22786">arXiv</a>
+          </li>
+        </ul>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      © 2026 Tong Liu (刘通) · <a href="https://github.com/TongLiu678">GitHub</a>
+    </footer>
+  </div>
+</body>
+</html>

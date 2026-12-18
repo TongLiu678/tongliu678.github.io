@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>读遍 vLLM / LMCache / SGLang / NIXL / Mooncake 后：LLM KV Offload 最致命的 5 类生命周期 Bug 与统一测试契约 — 刘通</title>
+  <meta name="description" content="总结跨 vLLM、LMCache、SGLang、NVIDIA NIXL 与 Mooncake 的 5 类 KV Offload 生命周期 Bug，以及基于纯 CPU 随机状态机的一体化测试契约（I1–I5）。">
+  <link rel="stylesheet" href="../../../assets/style.css">
+</head>
+<body>
+  <div class="container">
+    <header class="site-header">
+      <nav class="site-nav">
+        <a class="brand" href="../../../">← Tong Liu (刘通)</a>
+        <div class="lang-switch">
+          <a href="../">English</a>
+          <span>·</span>
+          <span><strong>中文版</strong></span>
+        </div>
+      </nav>
+      <h1>读遍 vLLM / LMCache / SGLang / NIXL / Mooncake 后：LLM KV Offload 最致命的 5 类生命周期 Bug 与统一测试契约</h1>
+      <p class="meta-line">
+        刘通（Tong Liu） · 2026-12-18 ·
+        <span class="tag">vLLM</span>
+        <span class="tag">LMCache</span>
+        <span class="tag">SGLang</span>
+        <span class="tag">NVIDIA NIXL</span>
+        <span class="tag">Mooncake</span>
+      </p>
+    </header>
+
+    <main>
+      <p>
+        当大模型推理系统开始把 KV Cache 在 GPU 显存（HBM）、主机内存（DRAM）、本地 NVMe、对象存储乃至跨节点 RDMA/NIXL 之间高速搬运时，大量线上级故障其实并不出在 Attention 或量化算子里，而是出在 <strong>Scheduler–Worker 生命周期边界</strong>：分配槽位、加 Pin / 读锁、发起异步 DMA、Zero-hit 回退、高优先级抢占，以及 <code>reset()</code> 时的在途任务排空。
+      </p>
+      <p>
+        最近几个月在 <strong>vLLM</strong>、<strong>LMCache</strong>、<strong>SGLang</strong>、<strong>NVIDIA NIXL</strong> 和 <strong>Mooncake</strong> 五个上游仓库读代码、修 Bug 和做 PR Review 的过程中，我反复看到同一批结构性问题在不同框架里以不同形态重演。本文把它们归结为 <strong>5 类典型生命周期 Bug</strong>，并介绍我们在 <a href="https://github.com/vllm-project/vllm/issues/74139">vLLM RFC #74139</a> 中提出的纯 CPU <strong>统一生命周期契约（I1–I5）</strong>。
+      </p>
+
+      <div class="callout">
+        <p><strong>核心结论：</strong>KV Offload 里绝大多数隐蔽 Bug 不是底层传输失败，而是异步边界上的<em>状态守恒破坏</em>——两个模块对“谁当前拥有这块 Block / Pin / Read Lock / Hash 表项”失去了共识。</p>
+      </div>
+
+      <h2>1. Zero-Hit 与早退路径上的 Pin / 读锁泄漏</h2>
+      <p>
+        KV 查找与加载通常被拆成多步：先<em>发现</em>命中，再<em>加锁/Pin</em> 保护前缀，接着<em>分配</em>目标显存，最后才真正<em>发起传输</em>。只要中间任何一步触发早退或异常返回，临时持有的 Pin 和读锁就会滞留到 TTL 超时，甚至永久泄漏。
+      </p>
+      <ul>
+        <li>
+          <strong>vLLM（<code>OffloadingConnectorScheduler</code>，<a href="https://github.com/vllm-project/vllm/pull/73351">#73351</a>，已合入）：</strong>
+          <code>#71362</code> 之后，只要 <code>get_num_new_matched_tokens()</code> 发现命中就会立刻调用 <code>commit_hits()</code> 并通过 <code>commit_pins</code> 锁住可读 chunk。如果后续调度步命中数归零或 <code>update_state_after_alloc()</code> 丢弃了命中，先前暂存的 <code>_release_plan</code> 不会被清理，直接导致 Pin 泄漏。
+        </li>
+        <li>
+          <strong>LMCache（<code>LMCacheSDKContext</code>，<a href="https://github.com/LMCache/LMCache/pull/7405">#7405</a>，待合入）：</strong>
+          在 SDK 中，<code>_await_lookup_result()</code> / <code>wait_for_lookup()</code> 一旦消费了正命中结果，<code>LookupModule</code> 就会弹出 prefetch job，因此 <code>END_SESSION</code> 会刻意保留 L1 读锁等待后续传输。但 <code>lookup()</code> 命中返回、<code>retrieve()</code> 短命中早退以及 sliding-window 不匹配早退这 3 条非传输路径直接结束了 session 却没释放读锁；当内存吃紧时，L1 clear 会跳过被锁 chunk，把下一次 prefill 卡死在无空间状态。
+        </li>
+        <li>
+          <strong>LMCache（CacheBlend <code>cb_unified_lookup</code>，<a href="https://github.com/LMCache/LMCache/pull/7495">#7495</a>，Review 发现）：</strong>
+          即便写了清理逻辑，TOCTOU 竞态仍会制造泄漏：若 <code>SessionManager.remove(rid)</code> 恰好插在删除 <code>_cb_jobs[rid]</code> 与调用 <code>record_prefetch_result()</code> 之间，清理函数既看不到活动 job，也看不到 session 上记录的 owner，导致 <code>prefix_l1_owners</code> 泄漏直到 TTL 到期。在写入后二次检查 session 存活状态即可干净封堵该窗口。
+        </li>
+      </ul>
+
+      <h2>2. 异常与 Teardown 路径的清理断链</h2>
+      <p>
+        正常流程的资源释放通常都有单测覆盖，真正的泄漏和死锁多半藏在“提交一半抛异常”或“引擎关闭排空”分支里。
+      </p>
+      <ul>
+        <li>
+          <strong>vLLM（NIXL 对象存储层，<a href="https://github.com/vllm-project/vllm/pull/73333">#73333</a>，已合入）：</strong>
+          <code>ObjectStoreSecondaryTierManager._submit_transfer</code> 依次调用 4 个 NIXL 接口（<code>register_memory</code>、<code>prep_xfer_dlist</code>、<code>make_prepped_xfer</code>、<code>transfer</code>），此前只检查哨兵返回值而没有 <code>try/except</code>。一旦中间步骤抛出异常，前面注册的 <code>files_desc</code>、<code>obj_handle</code> 和 <code>xfer_handle</code> 全部泄漏，且不会回报 <code>JobResult(success=False)</code>。
+        </li>
+        <li>
+          <strong>vLLM（P2P Teardown，<a href="https://github.com/vllm-project/vllm/pull/73298">#73298</a>，待合入）：</strong>
+          <code>ServerRole.close()</code> 与 <code>P2PSession.poll()</code> 在 abort drain 时可能丢失或错报 <code>_pending_store_results</code>，导致原本成功的 store 在销毁阶段触发虚假的背压失败指标。
+        </li>
+        <li>
+          <strong>LMCache（<code>SerdeL2AdapterWrapper</code>，<a href="https://github.com/LMCache/LMCache/pull/7358">#7358</a>，待合入）：</strong>
+          <code>_drain_serialize</code> 此前直接忽略了 <code>finish_write_and_reserve_read(state.temp_keys, ...)</code> 的返回字典。若临时 L1 缓冲区的 <code>write_ttl_seconds</code> 在序列化期间过期，系统没有及时中止内层 store 并回收暂存字节。
+        </li>
+        <li>
+          <strong>Mooncake（<code>MooncakeConnectorWorker</code>，<a href="https://github.com/kvcache-ai/Mooncake/pull/6308">#6308</a>，待合入）：</strong>
+          修复了两个发送端生命周期 Bug：① 同 step 内完成 <code>allocate</code> + <code>finish</code> 时跳过空占位直接触发 <code>record_send_reqs()</code> 抛出 <code>KeyError</code>，导致后台发送协程卡死；② <code>send_kv_to_decode()</code> 在调用 <code>batch_transfer_sync_write()</code> 前将 <code>expire_time</code> 设为 <code>float("inf")</code>，失败时却未恢复有限 TTL，使生产端 GPU Block 永久被钉死。
+        </li>
+        <li>
+          <strong>NVIDIA NIXL（Store 批处理回调，<a href="https://github.com/ai-dynamo/nixl/pull/2919">#2919</a>，已合入）：</strong>
+          为 <code>upsert_many</code> 补齐了单条 copy callback 抛异常的隔离测试：仅失败项返回 <code>COPY_FAILED</code>，同一 batch 前后项依然正常 <code>COMPLETED</code>。
+        </li>
+      </ul>
+
+      <h2>3. 容量记账与集合成员 / 删除保护漂移</h2>
+      <p>
+        BlockPool 和淘汰策略往往同时维护“空闲队列、整数计数器、Hold 集合、ARC 的 T1/T2/B1/B2 链表”多份状态。只要有并发共享或未释放的 Hold，多份视图之间就会出现算术漂移。
+      </p>
+      <ul>
+        <li>
+          <strong>vLLM（<code>BlockPool</code> 复用 Hold，<a href="https://github.com/vllm-project/vllm/pull/73380#issuecomment-7624155399">#73380 Review</a>）：</strong>
+          <code>BlockPool.get_num_free_blocks()</code> 曾无条件减去 <code>len(self._reuse_holds)</code>。一旦处于 hold 状态的 block 被重新 touch（<code>ref_cnt &gt; 0</code>），它已经不在 <code>free_block_queue</code> 里了，再次相减会导致双重扣减，直接算出 <code>free &lt; 0</code> 和 <code>usage &gt; 1.0</code>。
+        </li>
+        <li>
+          <strong>LMCache（<code>NativeConnectorL2Adapter.delete</code>，<a href="https://github.com/LMCache/LMCache/pull/7235">#7235</a>，已合入）：</strong>
+          删除路径必须跳过仍被读锁保护的 key，避免在活跃读取期间删空底层存储。
+        </li>
+        <li>
+          <strong>vLLM（<code>ARCCachePolicy._running</code>，<a href="https://github.com/vllm-project/vllm/pull/72328">#72328</a>，已合入）与 LMCache（<code>ARCEvictionPolicy</code>，<a href="https://github.com/LMCache/LMCache/pull/7236">#7236</a>，已合入）：</strong>
+          vLLM 侧原先每个 T1 key 只记一个未完成 owner，并发共享请求中先写入者完成后会破坏后续共享者的尾先淘汰顺序；LMCache 侧则在 <code>on_keys_reserved()</code> 时把 <code>B1/B2</code> ghost-hit 错误放回 <code>T1</code> 而非晋升到 <code>T2</code>。
+        </li>
+      </ul>
+
+      <h2>4. <code>reset()</code> / 抢占与迟到异步回调、未计算 Hash 碰撞</h2>
+      <p>
+        调度器的同步状态更新总是发生在 Forward 或异步 DMA 完成<em>之前</em>。一旦中间插入优先级抢占或 <code>reset_prefix_cache()</code>，旧 Hash 和迟到回调就会污染新分配的 Block。
+      </p>
+      <ul>
+        <li>
+          <strong>vLLM（同 Step 优先级抢占，<a href="https://github.com/vllm-project/vllm/pull/73405">#73405</a>，已合入，H200 复现）：</strong>
+          在 <code>SchedulingPolicy.PRIORITY</code> 下，<code>Scheduler.schedule()</code> 会先为请求分配槽位并立即把完整 block hash 写进 <code>BlockPool.cached_block_hash_to_block</code>。若同一个调度步里靠后的高优先级请求显存不足，反手抢占了刚被调度的请求，这些尚未执行 Forward 的未计算块仍留在前缀缓存中，引发<strong>静默输出错误与跨请求 KV 泄漏</strong>。修复方式是在同 step 抢占时驱逐 <code>num_computed_tokens</code> 之后的未物化缓存块（Rust KV Manager 对齐方案见 <a href="https://github.com/vllm-project/vllm/pull/72882">#72882</a>）。
+        </li>
+        <li>
+          <strong>vLLM（<code>reset()</code> 与迟到 DMA 回调，<a href="https://github.com/vllm-project/vllm/pull/73380#issuecomment-7624155399">#73380 Review</a> &amp; <a href="https://github.com/vllm-project/vllm/pull/74239">#74239</a>，待合入）：</strong>
+          <code>reset()</code> 清空了在途跟踪信息，但迟到的 DMA 完成回调仍去执行 <code>free_blocks()</code>，直接把 <code>ref_cnt</code> 减成 <code>-1</code>（double free）。PR <code>#74239</code> 专门补齐了跨 reset 的共享 reader pin 与过期 store 回报回归测试。
+        </li>
+        <li>
+          <strong>LMCache（过期 SHM 传输记录，<a href="https://github.com/LMCache/LMCache/pull/7529">#7529</a>，待合入）：</strong>
+          <code>ShmTransferStrategy</code> 在 L1 读写租约过期后未及时清扫 <code>_pending_shm_writes</code> / <code>_pending_shm_reads</code>，导致完整的 <code>IPCCacheServerKey</code> 持续滞留内存。
+        </li>
+      </ul>
+
+      <h2>5. 多级驻留状态、混合注意力窗口与 Epoch 污染漂移</h2>
+      <p>
+        混合模型（Full Attention + Sliding Window / Mamba）、多级晋升以及在线 RL 权重热更新，把边界进一步放大到了部分前缀与版本一致性上。
+      </p>
+      <ul>
+        <li>
+          <strong>vLLM（<code>OffloadingEventsTracker</code>，<a href="https://github.com/vllm-project/vllm/pull/72419">#72419</a>，已合入）：</strong>
+          修复了二级晋升与并发写入交织时，partial-tail 和 bridge-chunk 在 <code>HIT_PENDING</code> 路径上丢失自描述 KV 事件驻留元数据的问题。
+        </li>
+        <li>
+          <strong>vLLM（权重 Epoch 污染，<a href="https://github.com/vllm-project/vllm/pull/73499#issuecomment-7713451994">#73499 Review</a>）：</strong>
+          在线权重更新时，如果 Prefill 中途发生 <code>v1 -&gt; unversioned -&gt; v1</code>（或 <code>v1 -&gt; v2 -&gt; v1</code>）切换，仅检查首尾 epoch 会把混合权重的 KV 误标为纯 <code>v1</code>，必须让 <code>kv_epoch_mixed</code> 标记保持粘性直到 <code>num_computed_tokens == 0</code>。
+        </li>
+        <li>
+          <strong>SGLang（HiCache 混合 L3 后端，<a href="https://github.com/sgl-project/sglang/pull/55857">#55857</a>，待合入）：</strong>
+          对于带 <code>TRAILING_PAGES</code> 策略的 Mamba/SWA 侧池，有效恢复端点集合可能非连续（例如 Pool 1 有 <code>{1, 3}</code>，Pool 2 有 <code>{2, 3}</code>）。简单取各池长度的 <code>min</code> 会错失真正公共可恢复端点 <code>3</code>，因此将全部 6 个剩余 L3 后端统一为按 <code>restorable_prefix_pages</code> 集合求交。
+        </li>
+      </ul>
+
+      <h2>统一生命周期契约（I1–I5）</h2>
+      <p>
+        靠人工在每个 PR 里肉眼盯这些并发边界是不可持续的。无论底层是 <code>OffloadingConnector</code>、<code>P2P</code>、<code>NIXL</code>、<code>LMCache</code> 还是 <code>Mooncake</code>，在抽象层面都服从同一套生命周期状态机：
+      </p>
+
+<pre><code>  [Free] ──allocate──&gt; [Allocated / Uncomputed]
+    ▲                         │
+    │               pin / hold / prepare_store
+    │                         ▼
+    │                 [In-Flight Async DMA] ──reset() / abort()──&gt; [Draining / Tainted]
+    │                    │            │                                    │
+    └────unpin / free────┴──complete──┴────late / duplicate callback───────┘
+                      (幂等；ref_cnt &gt;= 0；零泄漏)</code></pre>
+
+      <p>
+        在 <a href="https://github.com/vllm-project/vllm/issues/74139">vLLM RFC #74139</a> 和第一阶段纯 CPU 一致性测试套件（<a href="https://github.com/vllm-project/vllm/pull/74929">#74929</a>）中，我们将上述 5 类故障抽象为 5 条后端无关的不变量，整套随机状态机测试在 <strong>CPU 上不到 2 秒</strong>即可跑完，不依赖任何 GPU 或模型权重：
+      </p>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>编号</th>
+              <th>不变量</th>
+              <th>精确契约与拦截目标</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>I1</strong></td>
+              <td>Zero-Hit 与异常守恒</td>
+              <td>Zero-hit 回退及提交异常必须 100% 释放暂存计划、Pin、读锁与句柄（<code>pending_plans == 0</code>，<code>leaked_handles == 0</code>）。</td>
+            </tr>
+            <tr>
+              <td><strong>I2</strong></td>
+              <td>子集安全的容量守恒</td>
+              <td>每步均满足 <code>1 + in_use + held + free == total_blocks</code> 且 <code>free &gt;= 0</code>（无复制 hold 时 <code>held == 0</code>），即使被 hold 的 block 被重新 touch 也不漂移。</td>
+            </tr>
+            <tr>
+              <td><strong>I3</strong></td>
+              <td>Reset / Abort 与迟到回调幂等性</td>
+              <td><code>reset()</code> 或 abort 之后到达的迟到/重复完成回调，绝不能把 <code>ref_cnt</code> 减到负数或污染后续同 <code>block_id</code> 的再分配。</td>
+            </tr>
+            <tr>
+              <td><strong>I4</strong></td>
+              <td>Epoch 污染单调性</td>
+              <td>跨权重 epoch 的前缀在 <code>num_computed_tokens == 0</code> 之前始终保持混合污染标记，即便引擎切回原 epoch 也不得洗白。</td>
+            </tr>
+            <tr>
+              <td><strong>I5</strong></td>
+              <td>可静默收尾的随机状态机 Fuzzing</td>
+              <td>用多种子随机交错执行分配、touch、hold、乱序完成/失败、zero-hit 与 reset；每步断言 I1–I3，并在零 token 空步后验证完全静默归零。</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2>为什么“纯 CPU 随机状态机测试”是最高杠杆防线</h2>
+      <p>
+        多机 GPU CI 成本高、周期长，而且极难稳定触发诸如“同 step 抢占撞上刚写入的 block hash”或“session 销毁卡在 <code>record_prefetch_result</code> 前后”的毫秒级交错。把生命周期抽象成可参数化的纯 CPU 状态机，每类后端只需几十行适配层，就能在每次提交时用数百个随机种子提前把并发坑堵死在合入之前。
+      </p>
+      <p>
+        接下来我会继续推动 <a href="https://github.com/vllm-project/vllm/pull/74929">#74929</a> 合入并补齐多 KV 组（hybrid）、Disk 后端以及 <code>NIXL</code> / <code>LMCacheConnectorV1</code> 适配器；同时也在整理一套轻量的、跨框架可复用的 KV 生命周期属性测试脚手架，欢迎关注与交流。
+      </p>
+    </main>
+
+    <footer class="site-footer">
+      <a href="../../../">← 返回主页</a> · <a href="../">Read in English</a> · <a href="https://github.com/TongLiu678">GitHub (@TongLiu678)</a>
+    </footer>
+  </div>
+</body>
+</html>
