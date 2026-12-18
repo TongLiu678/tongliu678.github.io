@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Testing Async KV-Offload Lifecycles on Pure CPU (&lt; 2s) — Tong Liu</title>
+  <meta name="description" content="How pairing real Scheduler and BlockPool state transitions with five explicit invariants (I1–I5) catches pin leaks, double-frees, refused-handle DMA hazards, and preemption hash leaks on pure CPU in under 2 seconds.">
+  <link rel="stylesheet" href="../../assets/style.css">
+</head>
+<body>
+  <div class="container">
+    <header class="site-header">
+      <nav class="site-nav">
+        <a class="brand" href="../../">← Tong Liu (刘通)</a>
+        <div class="links">
+          <a href="../../#writing">Writing</a>
+          <a href="https://github.com/TongLiu678/kv-lifecycle-conformance">Conformance Repo</a>
+          <a href="https://github.com/vllm-project/vllm/issues/74139">vLLM RFC #74139</a>
+        </div>
+      </nav>
+      <h1>Testing Async KV-Offload Lifecycles on Pure CPU: Catching Pin Leaks, Double-Frees, and Preemption Races in &lt; 2 Seconds</h1>
+      <p class="meta-line">
+        Tong Liu · December 18, 2026 ·
+        <span class="tag">Engineering Deep Dive</span>
+        <span class="tag">vLLM Conformance</span>
+        <span class="tag">KV Offload</span>
+        <span class="tag">Pure CPU</span>
+      </p>
+    </header>
+
+    <main>
+      <div class="callout">
+        <p><strong>TL;DR:</strong> When LLM serving engines offload KV caches across GPU HBM, CPU DRAM, local storage, and RDMA/NIXL peers, the hardest production bugs rarely live in attention or quantization kernels. They live in the <strong>asynchronous scheduler–worker lifecycle state machine</strong>—and multi-GPU end-to-end CI almost never triggers the exact timing windows that expose them. By pairing real <code>Scheduler</code> and <code>BlockPool</code> state transitions with thin backend adapters and five explicit invariants (<strong>I1–I5</strong>), we can catch pin leaks, double-frees, refused-handle DMA hazards, and preemption hash leaks on <strong>pure CPU with zero model weights in under 2 seconds</strong> (and <code>57.6 ms</code> across 100 randomized seeds in the standalone <a href="https://github.com/TongLiu678/kv-lifecycle-conformance"><code>kv-lifecycle-conformance</code></a> harness).</p>
+      </div>
+
+      <h2>1. The Hardest KV-Offload Bugs Don't Live in CUDA Kernels</h2>
+      <p>
+        Modern LLM inference engines rely on multi-tier KV-cache offloading (<code>GPU HBM &lt;-&gt; host DRAM &lt;-&gt; NVMe / L2 / object store &lt;-&gt; remote P2P / NIXL peers</code>) to sustain long contexts, multi-turn agent histories, and disaggregated prefill/decode (PD) pools.
+      </p>
+      <p>
+        Once those tiers become asynchronous, every block and transfer handle participates in a concurrent state machine spanning the scheduler, prefix cache pool, offloading connector, and transport worker:
+      </p>
+
+<pre><code>  [Free] ──allocate_and_hash──&gt; [Allocated / Uncomputed]
+    ▲                                   │
+    │                      pin / hold / prepare_store
+    │                                   ▼
+    │                        [In-Flight Async DMA] ──reset() / abort()──&gt; [Draining / Tainted]
+    │                           │            │                                     │
+    └────unpin / release_hold───┴──complete──┴──────late / duplicate callback──────┘
+                        (idempotent; ref_cnt &gt;= 0; zero leaks)</code></pre>
+
+      <p>
+        In practice, production regressions along these edges are notoriously expensive to catch with standard GPU integration tests:
+      </p>
+      <ol>
+        <li><strong>Exact single-step interleavings are required.</strong> A bug might only fire when a higher-priority request exhausts the block pool in the <em>same</em> scheduling step that a lower-priority request hashed new blocks, or when <code>reset_prefix_cache()</code> lands between an async store submission and a late worker completion.</li>
+        <li><strong>Failures are often silent or delayed.</strong> A leaked read lock or staged transfer handle doesn't crash on step 1—it quietly pins memory until TTL expiry or slow capacity exhaustion. Worse, serving an uncomputed GPU block after priority preemption returns HTTP 200 OK with subtly corrupted tokens.</li>
+        <li><strong>GPU CI budgets discourage adversarial fuzzing.</strong> Nobody wants to run 100 randomized seeds of abort/reset/epoch-switch interleavings across multi-GPU runners when each seed spins up model weights.</li>
+      </ol>
+      <p>
+        Over the past few weeks of investigating and fixing lifecycle bugs across <strong>vLLM</strong>, <strong>LMCache</strong>, <strong>NVIDIA NIXL</strong>, <strong>Dynamo</strong>, <strong>SGLang</strong>, and <strong>Mooncake</strong>, the same four failure classes kept reappearing across completely different codebases.
+      </p>
+
+      <h2>2. Four Real Failure Modes From Production Codepaths</h2>
+
+      <h3>Case A — Zero-Hit Fallback &amp; Staged Plan / Read-Lock Leaks</h3>
+      <p>
+        Async KV lookup paths routinely stage a plan, acquire read locks on prefix chunks, or pin host/L2 buffers before the scheduler confirms whether any blocks will actually be used. If the lookup later resolves to <strong>zero usable hits</strong>, or if an SDK session terminates before consuming its staged locks, any missing cleanup on the fallback branch leaks capacity.
+      </p>
+
+<pre><code>  Scheduler / SDK              Connector / Storage Manager
+  ───────────────              ───────────────────────────
+  lookup_and_plan() ─────────&gt; stage pending plan + acquire read locks
+  (later: 0 usable hits
+   or early session end)
+  drop_or_zero_hit() ──X       [BUG] prior pending commit / read lock never released!
+                               └─&gt; blocks stay pinned until TTL or pool stalls</code></pre>
+
+      <p>This pattern surfaced independently in multiple engines:</p>
+      <ul>
+        <li><strong>vLLM (<a href="https://github.com/vllm-project/vllm/pull/73351">PR #73351</a>, merged):</strong> When a lookup returned zero hits or <code>update_state_after_alloc</code> dropped hits, a prior pending commit remained un-released; consolidating <code>_release_plan</code> on those fallback paths closed the leak.</li>
+        <li><strong>LMCache (<a href="https://github.com/LMCache/LMCache/pull/7235">PR #7235</a>, merged; <a href="https://github.com/LMCache/LMCache/pull/7405">PR #7405</a>, open):</strong> Eviction/deletion paths had to skip read-locked keys in <code>NativeConnectorL2Adapter.delete</code> (<code>#7235</code>), while the SDK path needed explicit release of unused lookup read locks before ending a session (<code>#7405</code>). Even in CacheBlend unified lookup (<a href="https://github.com/LMCache/LMCache/pull/7495"><code>LMCache#7495</code></a>, open), a concurrent <code>SessionManager.remove(rid)</code> right around <code>record_prefetch_result(...)</code> required a post-handoff session liveness re-check so prefix locks wouldn't be orphaned.</li>
+      </ul>
+      <p><strong>Lesson:</strong> Zero-hit and early-abort branches are first-class state transitions, not "no-op" fallbacks. Every staged plan or read lock must observe a conservation law on exit.</p>
+
+      <h3>Case B — Async Submission Failure &amp; Refused Handle Release</h3>
+      <p>
+        Error handling around async DMA / RDMA submission (<code>NIXL</code>, <code>Mooncake</code>, <code>ObjectStore</code>) has a subtle two-sided trap:
+      </p>
+      <ol>
+        <li><strong>If you fail to release handles on exception</strong>, every failed <code>submit_transfer()</code> leaks a transport handle and keeps source blocks pinned indefinitely.</li>
+        <li><strong>If you blindly deregister memory when <code>release_xfer_handle()</code> fails</strong>, you create a <strong>DMA use-after-free</strong> hazard: NIXL may have already accepted the write before <code>transfer()</code> raised, and it refuses <code>release_xfer_handle()</code> precisely because the transfer is still active!</li>
+      </ol>
+
+<pre><code>  Sender Worker                       NIXL Agent / Transport
+  ─────────────                       ──────────────────────
+  initialize_xfer() ────────────────&gt; allocates xfer_handle
+  transfer(xfer_handle) ────────────&gt; [transfer started in NIC/backend, then raises!]
+  except NixlError:
+    release_xfer_handle() ──────────&gt; REFUSED (transfer still active!)
+    [BUG A] drop handle &amp; return ───&gt; handle leaked forever
+    [BUG B] deregister_memory() ────&gt; DMA writes into freed / reused buffer!
+    [FIX]   retain in inflight ─────&gt; keep buffer alive until poll confirms DONE/ERR,
+                                      then release_xfer_handle() &amp; complete future</code></pre>
+
+      <ul>
+        <li><strong>vLLM (<a href="https://github.com/vllm-project/vllm/pull/73333">PR #73333</a>, merged):</strong> When <code>submit_transfer</code> raised an exception, NIXL <code>OBJ</code> handles were leaked and the transfer job wasn't marked failed cleanly.</li>
+        <li><strong>NVIDIA NIXL (<a href="https://github.com/ai-dynamo/nixl/pull/2919">PR #2919</a>, merged; <a href="https://github.com/ai-dynamo/nixl/pull/2973">PR #2973</a>, open) &amp; Dynamo (<a href="https://github.com/ai-dynamo/dynamo/pull/21198">PR #21198</a>, open):</strong> In <code>NixlWriteEmbeddingSender</code>, if <code>transfer()</code> raises after NIXL accepts the write and <code>release_xfer_handle</code> is refused, the handle must stay in <code>inflight_transfers</code>—deferring buffer deregistration and future completion until polling confirms the transfer has reached <code>"DONE"</code> or <code>"ERR"</code> and release succeeds. Likewise, if <code>get_xfer_descs()</code> fails after registration refcounts are incremented, the registration must roll back cleanly.</li>
+      </ul>
+      <p><strong>Lesson:</strong> Exception recovery must distinguish between <em>"the transport never started"</em> and <em>"the transport refused release because work is still in flight."</em></p>
+
+      <h3>Case C — Same-Step Priority Preemption &amp; Uncomputed Cached Hashes</h3>
+      <p>
+        Most memory bugs fail loudly with an <code>AssertionError</code> or CUDA illegal memory access. Under <code>SchedulingPolicy.PRIORITY</code> in vLLM, we uncovered a silent data-corruption race that returned 200 OK while leaking uncomputed KV blocks across requests:
+      </p>
+
+<pre><code>  Scheduler.schedule() (same step, SchedulingPolicy.PRIORITY)
+  ───────────────────────────────────────────────────────────
+  1. Low-priority Req A: allocate_slots()
+       └─&gt; coordinator.cache_blocks() inserts block_hash(A) -&gt; Block #9
+           (Block #9 GPU memory still holds STALE / UNCOMPUTED data!)
+  2. High-priority Req B (later in self.running): needs blocks, pool exhausted
+       └─&gt; Preempts Req A (which is in scheduled_running_reqs):
+             • Removes Req A from scheduled_running_reqs
+             • Calls _preempt_request(Req A) -&gt; free_blocks()
+             • Forward pass NEVER runs for Req A!
+  3. BlockPool.free_blocks()
+       └─&gt; Block #9 still has block_hash != None -&gt; appended to TAIL of free_block_queue
+       └─&gt; Req B pops unhashed blocks from HEAD; Block #9 survives cached!
+  4. Subsequent Req C with matching prefix
+       └─&gt; Prefix cache HIT on Block #9 -&gt; reads uncomputed GPU KV memory!</code></pre>
+
+      <ul>
+        <li><strong>vLLM (<a href="https://github.com/vllm-project/vllm/pull/73405">PR #73405</a>, merged):</strong> Independently reproduced on NVIDIA H200, this fix enforces a rollback invariant whenever a request in <code>scheduled_running_reqs</code> is preempted before execution: all newly hashed uncomputed full blocks (and previously partial blocks completed in the same step) must be evicted from <code>BlockPool.cached_block_hash_to_block</code> before freeing. (See the dedicated postmortem: <a href="../vllm-priority-preemption-kv-leak/"><em>Anatomy of a Silent KV-Cache Leak in vLLM Priority Preemption</em></a>.)</li>
+        <li><strong>Hybrid Mamba Preemption Boundary (<a href="https://github.com/vllm-project/vllm/pull/75456">vLLM PR #75456</a>, open):</strong> Even when preemption offloading is built cleanly on top of <code>BlockPool.get_cached_block</code>, mixing recurrent Mamba states with attention blocks requires strict length guards (<code>storable_chunks(group, state, boundary) &gt;= required_chunks</code>) before indexing <code>group_state.block_ids</code> or <code>request.block_hashes</code> under preemption/reload interleavings.</li>
+      </ul>
+      <p><strong>Lesson:</strong> Hashing a block before its forward pass runs is only safe if every pre-forward preemption path atomically rolls back those uncomputed hashes.</p>
+
+      <h3>Case D — <code>reset()</code> / <code>abort()</code> vs. Late &amp; Duplicate Worker Callbacks</h3>
+      <p>
+        When a client aborts or an evaluation harness calls <code>reset_prefix_cache(reset_connector=True)</code>, the scheduler cannot assume asynchronous workers have stopped emitting completions for pre-reset jobs:
+      </p>
+
+<pre><code>  Scheduler / BlockPool                Async Offload Worker
+  ─────────────────────                ────────────────────
+  1. unpin_with_hold(B) ─────────────&gt; async DMA reading Block B
+     (Block B is held; reuse permitted)
+  2. reset_prefix_cache() ───────────&gt; clears pool &amp; resets generation
+  3. [LATE / DUPLICATE CALLBACK] &lt;──── stale store/load completion for B!
+     └─&gt; [BUG 1] decrements ref_cnt twice -&gt; ref_cnt &lt; 0 (double-free!)
+     └─&gt; [BUG 2] held block also touched (ref_cnt &gt; 0) -&gt; capacity double-subtracted!
+     └─&gt; [BUG 3] P2P server close drops pending store results without flushing!</code></pre>
+
+      <ul>
+        <li><strong>Reset &amp; shared reader pin races (<a href="https://github.com/vllm-project/vllm/pull/73380#issuecomment-7624155399">vLLM #73380 review</a> &amp; <a href="https://github.com/vllm-project/vllm/pull/74239">PR #74239</a>, open):</strong> Late or duplicate worker completion reports arriving after <code>reset()</code> can double-free blocks or corrupt shared reader pins unless completion generations are fenced and unpin/release transitions are idempotent.</li>
+        <li><strong>Capacity double-subtraction on <code>held</code> blocks (<a href="https://github.com/vllm-project/vllm/pull/73380#issuecomment-7624155399">vLLM #73380 review</a>):</strong> If a block is unpinned while held for an in-flight copy (<code>held</code>), and then re-touched (<code>ref_cnt &gt; 0</code>, moving back to <code>in_use</code>) before the hold finishes, subtracting both sets carelessly makes <code>free</code> drift negative or exceed <code>total_blocks</code>.</li>
+        <li><strong>Teardown flush on P2P offload (<a href="https://github.com/vllm-project/vllm/pull/73298">vLLM PR #73298</a>, open):</strong> Closing or abort-draining a P2P server role must flush pending store completions (preserving <code>StoreResult.success</code>) rather than stranding peer block state.</li>
+      </ul>
+
+      <h2>3. Turning Ad-Hoc Bugfixes Into a 5-Invariant Contract (<code>I1–I5</code>)</h2>
+      <p>
+        Writing a bespoke mock unit test after every production bug is reactive and leaves adjacent connectors untested. Instead, <a href="https://github.com/vllm-project/vllm/issues/74139">vLLM RFC #74139</a> distills these failure classes into <strong>five backend-agnostic invariants (<code>I1–I5</code>)</strong> that any KV-offloading manager or connector must satisfy:
+      </p>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>Invariant</th>
+              <th>Exact Contract &amp; What It Catches</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>I1</strong></td>
+              <td><strong>Zero-Hit &amp; Exception Conservation</strong></td>
+              <td>Zero-hit fallbacks and submission errors release 100% of staged plans, pins, locks, and handles (<code>pending_plans == 0</code>, <code>leaked_handles == 0</code>). Catches <code>vLLM #73351</code>, <code>#73333</code>, <code>LMCache #7405</code>, <code>Mooncake #6308</code>.</td>
+            </tr>
+            <tr>
+              <td><strong>I2</strong></td>
+              <td><strong>Subset-Safe Capacity Accounting</strong></td>
+              <td><code>1 + in_use + held + free == total_blocks</code> and <code>free &gt;= 0</code>, <code>min_ref_cnt &gt;= 0</code> hold after <em>every</em> operation—even when <code>held</code> blocks are simultaneously re-touched (<code>ref_cnt &gt; 0</code>).</td>
+            </tr>
+            <tr>
+              <td><strong>I3</strong></td>
+              <td><strong>Reset / Abort &amp; Preemption Idempotency</strong></td>
+              <td>Late or duplicate callbacks after <code>reset()</code> never drive <code>ref_cnt &lt; 0</code>; same-step priority preemption leaves <code>uncomputed_cached_hashes == 0</code>. Catches <code>vLLM #73405</code>, <code>#74239</code>, <code>#73380</code>.</td>
+            </tr>
+            <tr>
+              <td><strong>I4</strong></td>
+              <td><strong>Epoch-Taint Monotonicity</strong></td>
+              <td>A request crossing weight epochs during online RL sync (<code>v1 -&gt; unversioned -&gt; v1</code>) remains tainted until <code>num_computed_tokens == 0</code>. Catches cross-version KV contamination (<code>vLLM #73499</code> review).</td>
+            </tr>
+            <tr>
+              <td><strong>I5</strong></td>
+              <td><strong>Quiesce-Complete Randomized Fuzzing</strong></td>
+              <td>Multi-seed randomized sequences of allocate, touch, hold, zero-hit, store failure, late/duplicate callbacks, preemption, epoch switch, and <code>reset()</code> assert <code>I2</code>/<code>I3</code> per step and full quiescence after a zero-token step.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <p>
+        A quick note on <strong>I2</strong> that came directly out of open community review: in <code>vLLM</code> (where block <code>0</code> is the sentinel null block), <code>@RobertLucian</code> <a href="https://github.com/vllm-project/vllm/issues/74139#issuecomment-7787914455">flagged on RFC #74139 / PR #74929</a> that capacity accounting with copy-in-flight holds must explicitly track the <code>held</code> term:
+      </p>
+<pre><code>1 + in_use + held + free == total_blocks</code></pre>
+      <p>
+        Aligning the <code>I2</code> identity across RFC <code>#74139</code>, PR <code>#74929</code> (with <code>held=0</code> on <code>main</code> until <code>#73356</code>'s <code>hold=</code>/<code>release_hold</code> API lands), and <code>kv-lifecycle-conformance</code> ensures that tests written today plug directly into delayed-free holds without rewriting the contract.
+      </p>
+
+      <h2>4. Inside the &lt; 2s Pure-CPU Conformance Harness</h2>
+
+      <h3>Why Real <code>Scheduler</code> + <code>BlockPool</code> Beats Mocking the Scheduler</h3>
+      <p>
+        Most unit tests mock away the scheduler and test connector methods in isolation. That hides the exact bugs we care about—because <code>I1</code>–<code>I4</code> live at the <strong>boundary</strong> between <code>Scheduler</code>, <code>BlockPool</code>, and the connector.
+      </p>
+      <p>
+        In <a href="https://github.com/vllm-project/vllm/pull/74929">vLLM PR #74929</a> (Phase 1 pure-CPU conformance harness under <code>tests/v1/kv_connector/unit/</code>), we run <strong>real <code>Scheduler</code> + <code>BlockPool</code> instances</strong> on CPU against thin backend adapters (<code>OffloadingConnector</code> with <code>MockOffloadingSpec</code>, plus <code>MultiConnector</code> with two async stub children) in under 2 seconds.
+      </p>
+      <p>
+        To make the contract portable across repositories (<code>LMCache</code>, <code>Mooncake</code>, <code>NIXL</code>, <code>SGLang</code>, or custom research prototypes) with <strong>zero dependencies</strong>, <a href="https://github.com/TongLiu678/kv-lifecycle-conformance"><code>TongLiu678/kv-lifecycle-conformance</code></a> factors out the exact same protocol (<code>KVLifecycleAdapter</code>) and state snapshot (<code>PoolSnapshot</code>):
+      </p>
+
+<pre><code>@dataclass(frozen=True)
+class PoolSnapshot:
+    """Point-in-time accounting snapshot of a KV block pool and offload manager."""
+    total_blocks: int
+    in_use: int
+    held: int
+    free: int
+    min_ref_cnt: int
+    pending_plans: int
+    leaked_handles: int
+    active_transfers: int
+    uncomputed_cached_hashes: int
+
+
+class KVLifecycleAdapter(Protocol):
+    def snapshot(self) -&gt; PoolSnapshot: ...
+    def allocate_and_hash(self, req_id: str, num_blocks: int) -&gt; list[int]: ...
+    def mark_computed(self, req_id: str) -&gt; None: ...
+    def touch_block(self, req_id: str, block_id: int) -&gt; bool: ...
+    def unpin_with_hold(self, req_id: str) -&gt; list[int]: ...
+    def release_hold(self, block_id: int) -&gt; None: ...
+    def lookup_and_commit(self, req_id: str, num_keys: int) -&gt; bool: ...
+    def drop_or_zero_hit(self, req_id: str) -&gt; None: ...
+    def prepare_store(
+        self, req_id: str, block_ids: list[int], *, fail_on_submit: bool = False
+    ) -&gt; int | None: ...
+    def complete_transfer(self, transfer_id: int, *, success: bool = True) -&gt; None: ...
+    def preempt_request(self, req_id: str) -&gt; None: ...
+    def finish_request(self, req_id: str) -&gt; None: ...
+    def reset(self) -&gt; None: ...
+    def switch_weight_epoch(self, epoch: str | None) -&gt; None: ...
+    def advance_prefill(self, req_id: str, tokens: int) -&gt; EpochStatus: ...
+    def zero_token_step(self) -&gt; None: ...</code></pre>
+
+      <h3>Live Output: Reference vs. Six Real Upstream Fault Models</h3>
+      <p>
+        Running <code>PYTHONPATH=src python -m kv_lifecycle.cli</code> executes 100 randomized seeds × 120 operations against the reference manager and all six minimal fault models on a laptop CPU:
+      </p>
+
+<pre><code>KV Offload Lifecycle Conformance Suite (I1–I5, Pure CPU)
+========================================================================
+[reference] ReferenceKVManager           | PASS           |   57.6 ms | 100 seeds x 120 ops
+[fault]     zero-hit-pin-leak            | CAUGHT (I1)    |    0.0 ms | vLLM #73351 / LMCache #7405
+[fault]     submit-exception-leak        | CAUGHT (I1)    |    0.0 ms | vLLM #73333 / Mooncake #6308
+[fault]     hold-double-subtract         | CAUGHT (I2)    |    0.1 ms | vLLM #73380 review
+[fault]     reset-late-callback          | CAUGHT (I3)    |    0.1 ms | vLLM #73380 / #74239
+[fault]     same-step-preemption-hash    | CAUGHT (I3)    |    0.1 ms | vLLM #73405
+[fault]     non-sticky-epoch-taint       | CAUGHT (I4)    |    0.1 ms | vLLM #73499 review</code></pre>
+
+      <p>
+        Each fault model is detected on its first violating transition in <code>&lt;= 0.1 ms</code>, while 100 full randomized seeds complete in <strong><code>57.6 ms</code></strong>—making it cheap enough to run on every local pre-commit or PR check without touching a GPU runner.
+      </p>
+
+      <h3>Roadmap: From Phase 1 (<code>#74929</code>) to Phase 2</h3>
+<pre><code>  Phase 1 (vLLM PR #74929 — CPU-only, &lt; 2s)
+  ├── Real Scheduler + BlockPool + OffloadingConnector (MockOffloadingSpec)
+  ├── MultiConnector with two async stub children (partial completion &amp; abort)
+  └── 50-seed x 60-op randomized BlockPool.unpin_blocks(..., on_reuse=...) fuzz loop
+
+  Phase 2 (vLLM RFC #74139 — Next Up)
+  ├── Plug in #73356 hold= / release_hold delayed-free accounting
+  ├── NixlConnector (pull-mode): per-sender DONE tracking &amp; lease-expiry housekeeping races
+  ├── LMCacheConnectorV1 (aligned with LMCache #7548 L2 conformance suite)
+  └── Hybrid Mamba preemption offload scenarios (with @guan404ming / vLLM #75456)</code></pre>
+
+      <h2>5. Cross-Engine Lessons &amp; Call for Phase 2 Collaborators</h2>
+      <p>
+        Even though <code>vLLM</code>, <code>LMCache</code>, <code>SGLang</code>, <code>Mooncake</code>, and <code>Dynamo/NIXL</code> implement very different data planes (CPU DRAM, POSIX/FS, 3FS, SeaweedFS, UCX/RDMA), their <strong>control-plane state transitions are structurally isomorphic</strong>. When we translated the same read-lock deletion invariants into <a href="https://github.com/LMCache/LMCache/pull/7548"><code>LMCache#7548</code></a> (<code>MockL2Adapter.delete</code> + <code>FSL2Adapter</code> post-close cleanup), a single parameterized L2 conformance suite immediately surfaced bugs that backend-specific unit tests had missed.
+      </p>
+      <p>
+        If you maintain or build a KV-cache connector, storage backend, or RL weight-sync integration:
+      </p>
+      <ol>
+        <li><strong>Try the 30-second standalone sandbox:</strong> Clone <a href="https://github.com/TongLiu678/kv-lifecycle-conformance"><code>TongLiu678/kv-lifecycle-conformance</code></a>, run <code>kv-conformance</code>, or wrap your own state machine in <code>KVLifecycleAdapter</code> to fuzz it under <code>I1–I5</code>.</li>
+        <li><strong>Join Phase 2 in vLLM:</strong> Review or chime in on <a href="https://github.com/vllm-project/vllm/issues/74139">vLLM RFC #74139</a> and <a href="https://github.com/vllm-project/vllm/pull/74929">PR #74929</a>. Once Phase 1 lands, we are looking to add adapters for <code>NixlConnector</code> (per-sender <code>DONE</code> + lease-expiry races), <code>LMCacheConnectorV1</code>, and Hybrid Mamba preemption offloading.</li>
+      </ol>
+      <p>
+        For a broader cross-engine taxonomy spanning SGLang HiCache restorable-prefix intersection (<code>#55857</code>) and EIC RPC error handling (<code>#56886</code>), see the companion survey: <a href="../kv-offload-lifecycle-bugs/"><em>Five Lifecycle Bug Classes in LLM KV Offloading</em></a>.
+      </p>
+
+      <p class="meta-line">
+        <em>Note on methodology &amp; verification: All merged/open PR citations correspond to public upstream commits and discussions as of December 18, 2026; timing figures (<code>57.6 ms</code> for 100 seeds × 120 ops; <code>0.0–0.1 ms</code> per fault model) were measured locally on CPU via <code>python -m kv_lifecycle.cli</code>. AI coding assistants (Codex / Gemini) assisted with drafting and refactoring parts of the conformance tests and prose; all invariants, failure analyses, and code were reviewed and verified by the author.</em>
+      </p>
+    </main>
+
+    <footer class="site-footer">
+      <a href="../../">← Back to Homepage</a> · <a href="../vllm-priority-preemption-kv-leak/">vLLM #73405 Postmortem</a> · <a href="../kv-offload-lifecycle-bugs/">5 KV Offload Bug Classes</a> · <a href="https://github.com/TongLiu678">GitHub (@TongLiu678)</a>
+    </footer>
+  </div>
+</body>
+</html>

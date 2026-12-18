@@ -43,6 +43,21 @@
         <h2>Writing</h2>
         <div class="post-card">
           <h3>
+            <a href="posts/pure-cpu-kv-offload-conformance/">
+              Testing Async KV-Offload Lifecycles on Pure CPU: Catching Pin Leaks, Double-Frees, and Preemption Races in &lt; 2 Seconds
+            </a>
+          </h3>
+          <p class="meta-line">
+            December 18, 2026 · Engineering Deep Dive · vLLM Conformance ·
+            <a href="posts/pure-cpu-kv-offload-conformance/">English</a>
+          </p>
+          <p>
+            How pairing real <code>Scheduler</code> + <code>BlockPool</code> state transitions with the five invariants (I1–I5) from <a href="https://github.com/vllm-project/vllm/issues/74139">vLLM RFC #74139</a> and <a href="https://github.com/vllm-project/vllm/pull/74929">PR #74929</a> catches zero-hit leaks, refused NIXL handle DMA hazards, same-step preemption corruption, and reset callback races on pure CPU—plus <code>57.6 ms</code> 100-seed fuzzing in <a href="https://github.com/TongLiu678/kv-lifecycle-conformance"><code>kv-lifecycle-conformance</code></a>.
+          </p>
+        </div>
+
+        <div class="post-card">
+          <h3>
             <a href="posts/vllm-priority-preemption-kv-leak/">
               Anatomy of a Silent KV-Cache Leak in vLLM Priority Preemption (#73405)
             </a>
@@ -91,7 +106,7 @@
       <section id="upstream">
         <h2>Selected Upstream Work</h2>
         <p>
-          <strong>13 merged PRs across 6 open-source repositories</strong>, <strong>2 vLLM design RFCs</strong>, and <strong>13+ confirmed code-review fixes</strong>:
+          <strong>13 merged PRs across 6 open-source repositories</strong>, <strong>2 vLLM design RFCs</strong>, and <strong>15+ confirmed code-review fixes</strong>:
         </p>
         <div class="table-wrap">
           <table>
@@ -114,7 +129,7 @@
                   RFCs <a href="https://github.com/vllm-project/vllm/issues/74139">#74139</a>,
                   <a href="https://github.com/vllm-project/vllm/issues/74140">#74140</a>
                 </td>
-                <td>Priority preemption uncomputed-block eviction (H200-reproduced), shared T1 ARC prefix tracking, <code>HIT_PENDING</code> event residency, NIXL handle cleanup, zero-hit plan release, and KV offload conformance suite (<a href="https://github.com/vllm-project/vllm/pull/74929">#74929</a>).</td>
+                <td>Priority preemption uncomputed-block eviction (H200-reproduced), shared T1 ARC prefix tracking, <code>HIT_PENDING</code> event residency, NIXL handle cleanup, zero-hit plan release, KV offload conformance suite (<a href="https://github.com/vllm-project/vllm/pull/74929">#74929</a>), and Hybrid Mamba preemption review (<a href="https://github.com/vllm-project/vllm/pull/75456">#75456</a>).</td>
               </tr>
               <tr>
                 <td><strong>LMCache</strong></td>
