@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>What 591 Wrong Yeses Tell Us About AI-Written Formal Verification — Tong Liu</title>
+  <meta name="description" content="In anthropics/rattle's own soundness record, 21 of 31 false admissions came from the cache, not type theory — lessons from reading the threat model, soundness record, and agent skills end to end.">
+  <meta property="og:title" content="What 591 Wrong Yeses Tell Us About AI-Written Formal Verification">
+  <meta property="og:description" content="In anthropics/rattle's own soundness record, 21 of 31 false admissions came from the cache, not type theory — lessons from reading the threat model, soundness record, and agent skills end to end.">
+  <meta property="og:type" content="article">
+  <meta property="og:url" content="https://tongliu678.github.io/posts/rattle-591-wrong-yeses/">
+  <meta name="twitter:card" content="summary">
+  <link rel="stylesheet" href="../../assets/style.css">
+</head>
+<body>
+  <div class="container">
+    <header class="site-header">
+      <nav class="site-nav">
+        <a class="brand" href="../../">← Tong Liu (刘通)</a>
+        <div class="links">
+          <a href="../../#writing">Writing</a>
+          <a href="https://github.com/anthropics/rattle/tree/3237c1496b">anthropics/rattle</a>
+          <a href="https://github.com/TongLiu678">GitHub</a>
+        </div>
+      </nav>
+      <h1>What 591 Wrong Yeses Tell Us About AI-Written Formal Verification</h1>
+      <p class="subtitle">
+        Lessons from reading <code>anthropics/rattle</code>’s threat model, soundness record, and agent skills end to end — and what they mean for production systems engineers.
+      </p>
+      <p class="meta-line">
+        Tong Liu · December 19, 2026 ·
+        <span class="tag">Formal Verification</span>
+        <span class="tag">AI Systems</span>
+        <span class="tag">Threat Model Analysis</span>
+        <span class="tag">anthropics/rattle</span>
+      </p>
+    </header>
+
+    <main>
+      <p>
+        When Anthropic open-sourced <code>anthropics/rattle</code> on December 17, 2026 — a Rust-like, dependently typed language compiled down to x86-64 Linux executables through the AnTT proof assistant — most commentary fixated on the headline demos: a verified <code>zlib</code> reportedly 1.5x faster than <code>libdeflate</code>, a verified ray tracer, and 230,000+ Lean Mathlib theorems translated into AnTT.
+      </p>
+      <p>
+        Those demos are impressive. Yet the single most valuable artifact in the entire repository is not <code>zlib</code>. It is the documentation: <a href="https://github.com/anthropics/rattle/blob/3237c1496b/antt/docs/overview.md"><code>antt/docs/overview.md</code></a>, <a href="https://github.com/anthropics/rattle/blob/3237c1496b/antt/docs/soundness-record.md"><code>antt/docs/soundness-record.md</code></a>, <a href="https://github.com/anthropics/rattle/blob/3237c1496b/antt/docs/soundness-ledger.md"><code>antt/docs/soundness-ledger.md</code></a>, <a href="https://github.com/anthropics/rattle/blob/3237c1496b/rattle/docs/THREAT_MODEL_DETAILS.md"><code>rattle/docs/THREAT_MODEL_DETAILS.md</code></a>, and the two machine-model claims (<a href="https://github.com/anthropics/rattle/blob/3237c1496b/x86-model/x86/docs/CLAIM.md"><code>x86/docs/CLAIM.md</code></a> and <a href="https://github.com/anthropics/rattle/blob/3237c1496b/x86-model/x86-user/docs/CLAIM.md"><code>x86-user/docs/CLAIM.md</code></a>).
+      </p>
+      <div class="callout">
+        <p>Anthropic published an unusually blunt accounting of what actually breaks when AI agents build and attack a formally verified toolchain at speed. Read carefully, the numbers challenge a comfortable myth: <strong>once AI makes writing proofs cheap, verification failure does not disappear — it migrates outward into caches, elaborators, specifications, and cross-boundary assumptions.</strong></p>
+      </div>
+
+      <h2>1. Where the 591 Wrong Yeses Actually Lived</h2>
+      <p>
+        In <a href="https://github.com/anthropics/rattle/blob/3237c1496b/antt/docs/overview.md"><code>antt/docs/overview.md</code></a>, the authors count code lines excluding comments and tests (as of December 16, 2026):
+      </p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Layer</th>
+              <th style="text-align:right">Code Lines</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Main AnTT kernel (<code>kernels/judge</code>)</td>
+              <td style="text-align:right"><code>17,238</code> (+ <code>8,233</code> wire)</td>
+              <td>Written by AI agents in Dec 2026; unverified; not read line-by-line by a human</td>
+            </tr>
+            <tr>
+              <td>Proved AnTT kernel (<code>kernels/proved</code>)</td>
+              <td style="text-align:right"><code>16,574</code> (<code>1,586</code> unproved, <code>4,179</code> advice)</td>
+              <td>Consistency theorem in Lean <code>4.33.1</code> (proof &amp; translator patches unpublished)</td>
+            </tr>
+            <tr>
+              <td>Elaborator + tactics</td>
+              <td style="text-align:right"><code>410,123</code></td>
+              <td>Decides what source text means; no second program verifies that mapping</td>
+            </tr>
+            <tr>
+              <td>Cache + reader</td>
+              <td style="text-align:right"><code>18,601</code> + <code>5,453</code> (+ part of <code>50,574</code> session)</td>
+              <td>On by default; explicitly called <em>"AnTT's weakest part"</em></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p>
+        Notice the ratio: the trusted main kernel is ~17k lines, while the elaborator and tactics that translate human- or agent-authored text into kernel terms are <strong>410k lines — nearly 24× larger</strong>.
+      </p>
+      <p>
+        Since August 31, 2026, internal attacks (almost all run by AI agents on constructed inputs) logged <strong>591 wrong yeses</strong> on trunk — a lower bound, not counting draft bugs caught before merge:
+      </p>
+      <ul>
+        <li>
+          <strong>31 false statements checked (<code>F</code>)</strong>:
+          <ul>
+            <li><strong>21</strong> via the <strong>cache</strong> (stale files, link/directory races, checksum mixes, axiom drift across steps)</li>
+            <li><strong>5</strong> via the <strong>elaborator</strong> (misread mounts, field fallbacks, hidden operator re-parsing)</li>
+            <li><strong>4</strong> via the <strong>new main kernel</strong> (<code>J2–J5</code>, including two closed proofs of <code>⊥</code> from popped-context/head-form bugs and two 32-bit index/operand truncations at 16–51 GiB RAM)</li>
+            <li><strong>1</strong> via the <strong>old kernel</strong> (32-bit counter wraparound)</li>
+          </ul>
+        </li>
+        <li><strong>84</strong> cache stale yeses or answers differing from a fresh check (<code>21</code> open)</li>
+        <li><strong>167</strong> texts that meant a different term than they appeared to read (<code>65</code> open, <code>3</code> met by users)</li>
+        <li><strong>148</strong> tactic choices that shifted with spelling, order, cache state, or step limits (<code>78</code> open)</li>
+        <li><strong>161</strong> unenforced rules (<code>82</code> open)</li>
+      </ul>
+      <p>
+        Eight false-statement (<code>F</code>) vectors remain <strong>open</strong> at release time (<a href="https://github.com/anthropics/rattle/blob/3237c1496b/antt/docs/soundness-record.md"><code>soundness-record.md</code></a>):
+      </p>
+      <ul>
+        <li><strong><code>C93</code> (cache/link races):</strong> unrebuilt steps, overlapping output directories, symlink swaps mid-check, or outputs keyed by the last 32 bytes of checksums can admit <code>⊥</code> with no axiom listed.</li>
+        <li><strong><code>C116</code> (elaboration instability under allowed axioms):</strong> tactic terms, instances, implicits, or <code>unfold … in</code> shift with unfolding order, step limits, or library order; <code>grind</code>/<code>grind_qf</code> picking unconstrained values at data goals produced <code>⊥</code> in roughly ten constructed shapes under default limits.</li>
+        <li><strong><code>E280</code> (class — misread operators/names/fixities):</strong> hidden or refused operators silently re-parse as another operator or plain name at the refused precedence level.</li>
+        <li><strong><code>E291</code> (deep/unreadable path shadowing):</strong> files behind ~40 symlinks, unreadable directories, or unparseable parent headers disappear, letting mounts or leftover interfaces alter an allowed axiom’s meaning.</li>
+      </ul>
+      <p>
+        <em>(Four additional open vectors cover host-plugin, re-export, and cleanup-rename edge cases: <code>E273</code>, <code>C104</code>, <code>C117</code>, and <code>C125</code>.)</em>
+      </p>
+      <p>
+        The headline lesson is stark: <strong>68% of all false admissions (21/31) came from build/cache/state plumbing — not dependent type theory.</strong> Even in a flagship formal-verification system, distributed-state bugs and stale invalidation eat the soundness guarantee alive.
+      </p>
+
+      <h2>2. "Contracts That Mislead": When a Green Proof Proves the Wrong Thing</h2>
+      <p>
+        <a href="https://github.com/anthropics/rattle/blob/3237c1496b/rattle/docs/THREAT_MODEL_DETAILS.md"><code>rattle/docs/THREAT_MODEL_DETAILS.md</code></a> is essential reading for anyone who assumes <em>"if the compiler proves <code>ensures</code>, the bug is gone."</em> Every single failure mode below is accepted by the compiler <strong>with zero warning</strong>:
+      </p>
+      <ol>
+        <li><strong>Silent variable binding in patterns.</strong> Writing <code>Some LIMIT</code>, <code>Some 1u8</code>, <code>Some -1</code>, <code>Some 'a'</code>, <code>Some Color::Red</code> (behind <code>&amp;Color</code>), or <code>x∷[]</code> (without spaces) silently binds a fresh pattern variable and matches <em>any</em> <code>Some</code> or <em>any</em> list. A specification that looks tight at review time can be completely vacuous.</li>
+        <li><strong>Vacuous satisfaction via abort/OOM/stack overflow.</strong> Rattle’s backend refinement theorem allows a stack overflow at any call and treats heap exhaustion as a valid outcome. As the doc literally demonstrates, a <code>#[total]</code> function whose body is <code>std::vec::from_elem(0u8, !0); all.push(0); 0</code> vacuously satisfies <strong>any</strong> <code>ensures</code> clause — which is why <em>"a verdict doesn't show that a program gets anywhere before it runs out of memory or stack."</em></li>
+        <li><strong>Opaque interior mutability and equality blind spots.</strong> Contract clauses see nothing inside <code>Cell</code>, <code>RefCell</code>, <code>OnceCell</code>, <code>Mutex</code>, <code>RwLock</code>, <code>OnceLock</code>, atomics, or <code>Weak</code>. As the doc notes, <code>result ≡ a</code> can hold for a function that takes two cells and returns <code>b</code>. Two <code>MaybeUninit</code>s viewed as <code>None</code>, two C function pointers, or two <code>Waker</code>s also compare equal.</li>
+        <li><strong>Un-leveled concurrency liveness.</strong> Progress/wakes are only proved for locks carrying a level. For <code>std</code>’s plain <code>Mutex</code>, <code>Condvar</code>, <code>Once</code>, <code>mpsc</code>, or stdout, the authors candidly report: <em>"We know of no such bug, but one that we planted in the lock passed std's proofs."</em></li>
+        <li><strong>Comment and macro desync.</strong> In AnTT/Rattle syntax, <code>--</code> does <em>not</em> start a comment after a tab, after a non-breaking space, or inside macro rules — crafted text can visually hide real code (even <code>main</code>) inside what looks like a comment.</li>
+        <li><strong>FFI axiom amplification.</strong> A foreign <code>safe</code> function taking a raw pointer without a starred clause (<code>requires*</code>) is assumed to touch nothing behind that pointer. Type aliases like <code>type u32 = Nine</code> can make a printed axiom look innocent while asserting <code>getpid() == 9</code>.</li>
+      </ol>
+      <p>
+        None of this diminishes the engineering ambition of <code>rattle</code>. It simply exposes the <strong>specification gap</strong>: a proof assistant faithfully enforces the mathematical sentence you <em>actually</em> passed to the kernel, not the English sentence you <em>thought</em> you wrote.
+      </p>
+
+      <h2>3. The Unverified Boundaries Below and Above MIR</h2>
+      <p>
+        Even with a spotless specification, <code>rattle</code> draws three sharp boundaries around what its theorem actually covers:
+      </p>
+      <ul>
+        <li><strong>Above MIR (the front end is trusted).</strong> Formal semantics exist on MIR, not the surface language. In December 2026 alone, AI agents auditing the tree found ~40 frontend bugs, ~10 foreign-code bugs, and over a dozen new misleading-contract cases. Silent miscompilations include coercion-direction swaps (<code>&amp;5u8 &lt; max(&amp;a, &amp;b)</code>), <code>move</code> closures reborrowing <code>&amp;mut</code> instead of moving when an earlier branch coerces, <code>repr(transparent)</code>/<code>Option&lt;&amp;T&gt;</code> ABI mismatches across transmuted function pointers, and raw-pointer aliasing writes bypassing borrow checks inside <code>v[grow()]</code>.</li>
+        <li><strong>Below the binary (the machine model is one-sided and tested, not proved).</strong> <a href="https://github.com/anthropics/rattle/blob/3237c1496b/x86-model/x86/docs/CLAIM.md"><code>x86-model/x86/docs/CLAIM.md</code></a> covers server Intel (Haswell+) and AMD (Zen+) parts only — Haswell, Broadwell, small cores, client parts, APX, and AVX10.2 are listed under <em>"Never tested."</em> The Linux model (<a href="https://github.com/anthropics/rattle/blob/3237c1496b/x86-model/x86-user/docs/CLAIM.md"><code>x86-model/x86-user/docs/CLAIM.md</code></a>, <code>Linux.kernel .any</code>) models 6.18 <em>intent</em>, skips roughly half of multi-threaded tests, and assumes equivalence between its tested Lean <code>4.33.1</code> version and the AnTT copy without proof. Crucially, the simulation is <strong>one-sided</strong>: it permits runs real hardware never takes, and ends the moment an environment assumption (no debugger, open fds 0–2, no seccomp blocking runtime <code>mremap</code>/<code>madvise</code>/<code>sched_yield</code>/<code>pwritev2</code>, vDSO stack ≤ 4,088 bytes) fails.</li>
+        <li><strong>Self-trust.</strong> <code>rattle</code>’s own compiler executable links AnTT over FFI (~140 axioms) and musl, so its verdict is about MIR rather than its own shipped binary. Meanwhile, <code>kernels/proved</code>’s Lean theorem is currently unpublished.</li>
+      </ul>
+
+      <h2>4. What <code>skills/rattle</code> Reveals About Practical AI Verification Loops</h2>
+      <p>
+        Equally telling are the agent skill files shipped in <a href="https://github.com/anthropics/rattle/blob/3237c1496b/skills/rattle/SKILL.md"><code>skills/rattle/SKILL.md</code></a> and <a href="https://github.com/anthropics/rattle/blob/3237c1496b/skills/antt/SKILL.md"><code>skills/antt/SKILL.md</code></a>. After months of driving formal verification with AI agents, the authors converged on four pragmatic rules that apply far beyond dependently typed languages:
+      </p>
+      <ol>
+        <li><strong>Separate fast iteration from the real verdict.</strong> Agents loop on <code>bazel run //PACKAGE:NAME.dev -- --only PREFIX</code> to inspect open goals and pasteable names in seconds — while explicitly warning that <em>".dev gives no verdict."</em> Only a full clean build counts.</li>
+        <li><strong>Prototype and test unproved before proving.</strong> <a href="https://github.com/anthropics/rattle/blob/3237c1496b/skills/rattle/references/large.md"><code>references/large.md</code></a> puts it bluntly: <em>"Redoing proofs after a change of design is the largest avoidable cost."</em> Step 1 settles the spec; Step 2 builds an unproved fast version (<code>proved = False, o3 = True</code>) and tests it against an independent oracle; proofs come <em>after</em> the design stops moving.</li>
+        <li><strong>Engineer around agent context limits explicitly.</strong> <a href="https://github.com/anthropics/rattle/blob/3237c1496b/skills/rattle/SKILL.md"><code>SKILL.md</code></a> tells agents to <em>"Search the long documents by heading, and don't read them whole."</em> <a href="https://github.com/anthropics/rattle/blob/3237c1496b/skills/rattle/references/large.md"><code>references/large.md</code></a> advises splitting crates around 1,000 lines and marking large definitions <code>unfoldable</code> instead of <code>abbrev</code>. Even frontier proof assistants hit context-rot and step-budget cliffs.</li>
+        <li><strong>Hard anti-cheating rules + differential bug-planting.</strong> <em>"Never get a pass by weakening a contract, strengthening a <code>requires</code>, or adding <code>proved = False</code>, <code>unproved</code> or <code>axioms</code>."</em> And Step 12 of <a href="https://github.com/anthropics/rattle/blob/3237c1496b/skills/rattle/references/large.md"><code>references/large.md</code></a> ends with the single best line in the repository — the exact antidote to the planted <code>std</code> lock bug in Section 2:</li>
+      </ol>
+      <blockquote>
+        <p><strong>"Finish by planting bugs, and see each proof fail."</strong></p>
+      </blockquote>
+      <p>
+        That sentence captures something fundamental: <strong>a verification check that has never failed on a known bug has not verified your spec — it has only verified that your build exited 0.</strong>
+      </p>
+
+      <h2>5. What This Means for Production Systems Today</h2>
+      <p>
+        In its own <a href="https://github.com/anthropics/rattle/blob/3237c1496b/README.md"><code>README.md</code></a>, <code>rattle</code> names two of its hardest open questions:
+      </p>
+      <ul>
+        <li><strong>Scaling verification:</strong> moving from a single userspace Linux process to large distributed systems.</li>
+        <li><strong>Incremental adoption:</strong> integrating into existing Rust, Python, JVM, and C++ codebases without rewriting them.</li>
+      </ul>
+      <p>
+        For teams building high-concurrency AI infrastructure — KV cache managers, RDMA transfer engines, disaggregated schedulers, and multi-agent runtimes — rewriting millions of lines into a research-preview language is not on the table this year. And as <a href="https://github.com/anthropics/rattle/blob/3237c1496b/antt/docs/soundness-record.md"><code>soundness-record.md</code></a> proves, even full formal verification does not replace checking build/cache invalidation, runtime progress, or cross-boundary caller contracts.
+      </p>
+      <p>
+        What <em>does</em> transfer immediately to legacy systems is the discipline behind Rattle’s best practices:
+      </p>
+      <ol>
+        <li><strong>Require differential falsification, not just green passes.</strong> Any invariant check, unit test, or proof worth trusting should fail on the buggy revision (or a planted mutant) and pass on the fixed revision — eliminating vacuous <code>assert True</code> specs and <code>Some LIMIT</code>-style false comfort.</li>
+        <li><strong>Audit across boundary seams, not just inside the edited file.</strong> In distributed inference systems, the nastiest P1 bugs are rarely inside a single function; they live in the mismatch between a callee’s new error-handling behavior and a caller’s <code>asyncio.gather</code>, rollback handler, or cleanup polling loop.</li>
+        <li><strong>Treat build, cache, and FFI boundaries as first-class threat surfaces.</strong> If 21 of 31 false admissions in a formal proof assistant happened in caching and step-linking rather than in core logic, assume your distributed cache, serialization layer, and async teardown paths harbor the same ratio of bugs.</li>
+        <li><strong>Reserve formal proofs for small, stable, high-blast-radius kernels</strong> — and surround the other 99% of the system with fast, deterministic, executable witnesses tied directly to real failure modes.</li>
+      </ol>
+      <p>
+        <code>anthropics/rattle</code> is a remarkable preview of where compiler-checked, AI-assisted engineering is heading. Its greatest gift to the community today is its honesty: <strong>proofs eliminate one class of bugs while putting a magnifying glass on specifications, caches, and system boundaries.</strong> Engineering teams that pair executable differential witnesses with incremental formalization get the safety benefits now — without waiting for the entire stack to be rewritten.
+      </p>
+
+      <hr>
+      <p class="meta-line">
+        <em>All counts and quotes above are from <code>anthropics/rattle</code> at commit <a href="https://github.com/anthropics/rattle/tree/3237c1496b"><code>3237c1496b</code></a>.</em>
+      </p>
+    </main>
+
+    <footer class="site-footer">
+      <a href="../../">← Back to Homepage</a> · <a href="../pure-cpu-kv-offload-conformance/">Pure-CPU KV Offload Conformance</a> · <a href="../kv-offload-lifecycle-bugs/">5 KV Offload Bug Classes</a> · <a href="https://github.com/TongLiu678">GitHub (@TongLiu678)</a>
+    </footer>
+  </div>
+</body>
+</html>
