@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Anatomy of a Silent KV-Cache Leak in vLLM Priority Preemption (#73405) — Tong Liu</title>
+  <meta name="description" content="How eager prefix hashing in vLLM's Scheduler.schedule() collided with same-step priority preemption to leak uncomputed GPU KV blocks across requests, and how #73405 fixed it.">
+  <link rel="stylesheet" href="../../assets/style.css">
+</head>
+<body>
+  <div class="container">
+    <header class="site-header">
+      <nav class="site-nav">
+        <a class="brand" href="../../">← Tong Liu (刘通)</a>
+        <div class="lang-switch">
+          <span><strong>English</strong></span>
+          <span>·</span>
+          <a href="zh/">中文版</a>
+        </div>
+      </nav>
+      <h1>Anatomy of a Silent KV-Cache Leak in vLLM Priority Preemption (<code>#73405</code>)</h1>
+      <p class="meta-line">
+        Tong Liu · December 18, 2026 ·
+        <span class="tag">vLLM</span>
+        <span class="tag">KV Cache</span>
+        <span class="tag">Priority Preemption</span>
+        <span class="tag">Postmortem</span>
+      </p>
+    </header>
+
+    <main>
+      <p>
+        Most memory bugs crash loudly with an <code>AssertionError</code> or a CUDA illegal memory access. The scariest inference-engine bugs do not crash at all: they return 200 OK with subtly corrupted tokens because one request silently reads another request's uninitialized GPU KV blocks.
+      </p>
+      <p>
+        That is what happened under <code>SchedulingPolicy.PRIORITY</code> in vLLM before <a href="https://github.com/vllm-project/vllm/pull/73405">PR #73405</a> (merged December 16, 2026 at <a href="https://github.com/vllm-project/vllm/commit/03db166dc0e9185680a67f5360d6e7647ec3b1d4"><code>03db166</code></a>, independently reproduced on NVIDIA H200). Here is the exact step-by-step interleaving that caused the leak, why the poisoned blocks survived preemption, and the commit-or-rollback invariant that fixed it.
+      </p>
+
+      <div class="callout">
+        <p><strong>TL;DR:</strong> <code>Scheduler.schedule()</code> hashed newly filled KV blocks into <code>BlockPool.cached_block_hash_to_block</code> <em>before</em> the forward pass ran. When a higher-priority request ran out of memory later in the <em>same</em> scheduling step and preempted the newly scheduled request, those uncomputed GPU blocks stayed cached in the global prefix table—and <code>free_blocks()</code> pushed them to the tail of <code>free_block_queue</code> where subsequent requests hit them.</p>
+      </div>
+
+      <h2>1. The Same-Step Priority Preemption Interleaving</h2>
+      <p>
+        In vLLM's V1 scheduler, <code>Scheduler.schedule()</code> walks <code>self.running</code> in priority order. For each running request that needs additional tokens scheduled, it calls <code>self.kv_cache_manager.allocate_slots(...)</code>. Inside <code>allocate_slots</code>, the coordinator immediately invokes <code>coordinator.cache_blocks(request, num_tokens_to_cache)</code>—inserting both newly allocated full blocks and previously partial blocks completed by this step's scheduled tokens into <code>BlockPool.cached_block_hash_to_block</code>.
+      </p>
+      <p>
+        Normally, that eager hash insertion is harmless because the scheduled batch proceeds immediately to the model runner's forward pass, which writes real K/V tensors into those GPU blocks. Under <code>SchedulingPolicy.PRIORITY</code>, however, a <em>later</em> higher-priority request in <code>self.running</code> can run out of free GPU blocks during the very same <code>schedule()</code> call and preempt the earlier, lower-priority request (<code>preempted_req in scheduled_running_reqs</code>):
+      </p>
+
+<pre><code>  Scheduler.schedule() (same step, SchedulingPolicy.PRIORITY)
+  ─────────────────────────────────────────────────────────────────────────────
+  1. Low-priority Req A: allocate_slots()
+       └─&gt; coordinator.cache_blocks() inserts block_hash(A) -&gt; Block #9
+           (Block #9 GPU memory still holds STALE / UNCOMPUTED data!)
+  2. High-priority Req B (later in self.running): needs blocks, pool exhausted
+       └─&gt; Preempts Req A (which is in scheduled_running_reqs):
+             • Removes Req A from scheduled_running_reqs &amp; num_scheduled_tokens
+             • Calls _preempt_request(Req A) -&gt; free_blocks(req_to_blocks)
+             • Forward pass NEVER runs for Req A!
+  3. BlockPool.free_blocks()
+       └─&gt; Block #9 still has block_hash != None, so it is appended to the
+           TAIL of free_block_queue (behind unhashed &amp; older free blocks).
+       └─&gt; Req B consumes unhashed blocks from the HEAD; Block #9 stays cached!
+  4. Next request Req C with matching prefix
+       └─&gt; Prefix cache HIT on Block #9 -&gt; reads uncomputed GPU KV memory!</code></pre>
+
+      <h2>2. Why Two Subtle Mechanisms Kept the Poison Alive</h2>
+      <p>
+        Two details made this bug unusually persistent in real workloads:
+      </p>
+      <ul>
+        <li>
+          <strong><code>_preempt_request()</code> only freed <code>req_to_blocks</code>:</strong>
+          While <code>MambaManager.pop_blocks_for_free</code> evicted detached <code>_pending_prefill_checkpoints</code>, regular FullAttention / Mamba <code>req_to_blocks</code> block hashes remained registered in <code>BlockPool.cached_block_hash_to_block</code>.
+        </li>
+        <li>
+          <strong><code>BlockPool.free_blocks()</code> protects hashed blocks at the tail:</strong>
+          Prefix caching intentionally keeps freed hashed blocks alive at the tail of <code>free_block_queue</code> so future requests can reuse them. Because unhashed tail blocks and older free blocks sit ahead of Block #9 in the eviction queue, the preempting request Req B often acquires enough blocks from the head without ever overwriting Block #9.
+        </li>
+      </ul>
+      <p>
+        Even worse, the bug had two distinct entry shapes: (a) newly allocated full blocks past <code>num_computed_tokens</code>, and (b) a previously <em>partial</em> unhashed block that became full in the same step without allocating any new block for that slot.
+      </p>
+
+      <h2>3. The Fix in <code>#73405</code></h2>
+      <p>
+        The fix enforces a clean rollback invariant whenever a request in <code>scheduled_running_reqs</code> is preempted before execution:
+      </p>
+      <ul>
+        <li>
+          <strong><code>KVCacheCoordinator.evict_uncomputed_blocks(request_id, num_computed_tokens)</code></strong> (<code>vllm/v1/core/kv_cache_coordinator.py</code>) and its wrapper on <code>KVCacheManager</code> (<code>vllm/v1/core/kv_cache_manager.py</code>):
+          Iterates each caching-enabled single-type manager's <code>blocks[num_computed_tokens // manager.block_size:]</code>, identifies non-null cached blocks whose <code>block_hash_num_tokens &gt; num_computed_tokens</code>, and evicts them via <code>manager.block_pool.evict_blocks(block_ids)</code>. That clears <code>block.block_hash</code>, removes secondary hashes, emits any needed KV-cache events, and ensures <code>free_blocks()</code> returns them as unhashed blocks.
+        </li>
+        <li>
+          <strong>Hook in <code>Scheduler.schedule()</code></strong> (<code>vllm/v1/core/sched/scheduler.py</code>):
+          Inside the <code>if preempted_req in scheduled_running_reqs:</code> branch, calls <code>self.kv_cache_manager.evict_uncomputed_blocks(preempted_req_id, preempted_req.num_computed_tokens)</code> right before <code>self._preempt_request(...)</code>.
+        </li>
+        <li>
+          <strong>Regression tests</strong> (<code>tests/v1/core/test_priority_preemption_bug.py</code>):
+          Added <code>test_priority_preemption_evicts_uncomputed_cached_blocks</code>, <code>test_priority_preemption_evicts_partial_block_completed_in_same_step</code>, and extended <code>test_priority_preemption_rolls_back_mamba_prefill_checkpoint</code> to verify FullAttention group 0 hashes past the computed boundary are evicted too.
+        </li>
+      </ul>
+
+      <h2>4. The Broader Lesson: Eager Indexing Requires Transactional Rollback</h2>
+      <p>
+        Any time a scheduler indexes a cache key <em>speculatively</em> before the device compute or DMA transfer materializes it, preemption, reset, or abort must act as a strict rollback barrier. You can see the exact same pattern across the ecosystem:
+      </p>
+      <ul>
+        <li>
+          <strong>Cross-implementation parity:</strong> Right after <code>#73405</code> merged, maintainer <code>@njhill</code> flagged the invariant for the upcoming Rust KV cache manager (<a href="https://github.com/vllm-project/vllm/pull/72882"><code>#72882</code></a>), so both Python and Rust implementations stay aligned.
+        </li>
+        <li>
+          <strong>Automated lifecycle verification:</strong> We folded this rollback pattern into the broader <strong>Unified KV Offload Lifecycle Contract (I1–I5)</strong> in <a href="https://github.com/vllm-project/vllm/issues/74139">vLLM RFC #74139</a> (Phase 1 pure-CPU harness open at <a href="https://github.com/vllm-project/vllm/pull/74929"><code>#74929</code></a>) and our standalone open-source conformance suite <a href="https://github.com/TongLiu678/kv-lifecycle-conformance"><code>kv-lifecycle-conformance</code></a>.
+        </li>
+      </ul>
+      <p>
+        If you are building custom KV cache managers, schedulers, or offloading connectors, test same-step preemption and partial-block completion explicitly—before a silent prefix-cache hit ships corrupted tokens in production.
+      </p>
+    </main>
+
+    <footer class="site-footer">
+      <a href="../../">← Back to Homepage</a> · <a href="zh/">阅读中文版</a> · <a href="../kv-offload-lifecycle-bugs/">5 KV Offload Bug Classes</a> · <a href="https://github.com/TongLiu678">GitHub (@TongLiu678)</a>
+    </footer>
+  </div>
+</body>
+</html>

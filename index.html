@@ -43,6 +43,22 @@
         <h2>Writing</h2>
         <div class="post-card">
           <h3>
+            <a href="posts/vllm-priority-preemption-kv-leak/">
+              Anatomy of a Silent KV-Cache Leak in vLLM Priority Preemption (#73405)
+            </a>
+          </h3>
+          <p class="meta-line">
+            December 18, 2026 · Bug Postmortem ·
+            <a href="posts/vllm-priority-preemption-kv-leak/">English</a> ·
+            <a href="posts/vllm-priority-preemption-kv-leak/zh/">中文版</a>
+          </p>
+          <p>
+            How eager prefix hashing in <code>Scheduler.schedule()</code> collided with same-step priority preemption to serve uncomputed GPU KV blocks across requests (independently reproduced on H200), and the rollback invariant in merged <a href="https://github.com/vllm-project/vllm/pull/73405">vLLM #73405</a>.
+          </p>
+        </div>
+
+        <div class="post-card">
+          <h3>
             <a href="posts/kv-offload-lifecycle-bugs/">
               Five Lifecycle Bug Classes in LLM KV Offloading (vLLM, LMCache, SGLang, NIXL, Mooncake) — and a Unified Conformance Contract
             </a>

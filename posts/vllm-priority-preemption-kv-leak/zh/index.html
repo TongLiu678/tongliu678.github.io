@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>一次不会报错的静默 KV 污染：拆解 vLLM 优先级抢占缓存泄漏 Bug（#73405）— 刘通</title>
+  <meta name="description" content="深入分析 vLLM 在 SchedulingPolicy.PRIORITY 下因 Scheduler.schedule() 预写前缀 Hash 与同 Step 抢占交错导致的静默跨请求 KV Cache 泄漏，以及 PR #73405 的修复方案。">
+  <link rel="stylesheet" href="../../../assets/style.css">
+</head>
+<body>
+  <div class="container">
+    <header class="site-header">
+      <nav class="site-nav">
+        <a class="brand" href="../../../">← Tong Liu (刘通)</a>
+        <div class="lang-switch">
+          <a href="../">English</a>
+          <span>·</span>
+          <span><strong>中文版</strong></span>
+        </div>
+      </nav>
+      <h1>一次不会报错的静默 KV 污染：拆解 vLLM 优先级抢占缓存泄漏 Bug（<code>#73405</code>）</h1>
+      <p class="meta-line">
+        刘通（Tong Liu） · 2026-12-18 ·
+        <span class="tag">vLLM</span>
+        <span class="tag">KV Cache</span>
+        <span class="tag">优先级抢占</span>
+        <span class="tag">Bug 复盘</span>
+      </p>
+    </header>
+
+    <main>
+      <p>
+        大多数内存 Bug 会以 <code>AssertionError</code> 或 CUDA 非法访存的报错直接炸出来；真正最危险的推理引擎 Bug 却<strong>完全不报错</strong>——它依然正常返回 200 OK，只是悄悄把另一个请求的未初始化或陈旧显存块当成了前缀缓存命中，输出错乱结果。
+      </p>
+      <p>
+        这正是 vLLM 在 <code>SchedulingPolicy.PRIORITY</code> 模式下潜伏的一个问题。我们在 <a href="https://github.com/vllm-project/vllm/pull/73405">PR #73405</a> 中定位并修复了它（该 Bug 随后在 NVIDIA H200 上被独立复现，PR 已于 2026-12-16 正式合入主干 <a href="https://github.com/vllm-project/vllm/commit/03db166dc0e9185680a67f5360d6e7647ec3b1d4"><code>03db166</code></a>）。下面完整还原它的触发时序、为什么“毒块”能逃过回收，以及背后的状态机回滚不变量。
+      </p>
+
+      <div class="callout">
+        <p><strong>一句话总结：</strong><code>Scheduler.schedule()</code> 在 Forward 还没执行前，就把新填满的 KV Block Hash 提前写进了 <code>BlockPool.cached_block_hash_to_block</code>。如果同一调度步里靠后的高优先级请求触发显存不足并抢占了刚才那个请求，这些<strong>从未执行过 Forward 的未计算 Block</strong> 仍留在前缀缓存表里，还被 <code>free_blocks()</code> 放到了空闲队列尾部保护起来，最终被后续请求命中并读出脏 KV。</p>
+      </div>
+
+      <h2>1. 同 Step 优先级抢占的致命交错</h2>
+      <p>
+        在 vLLM V1 调度器中，<code>Scheduler.schedule()</code> 按优先级顺序遍历 <code>self.running</code>。每遇到一个需要继续调度的运行中请求，调度器就会调用 <code>self.kv_cache_manager.allocate_slots(...)</code>；而它内部会立刻执行 <code>coordinator.cache_blocks(request, num_tokens_to_cache)</code>——把本步新分配的整块以及由本步 token 补全的原局部块（partial block）立即写入全局前缀索引 <code>BlockPool.cached_block_hash_to_block</code>。
+      </p>
+      <p>
+        正常情况下这没问题，因为紧接着就会执行模型 Forward 把真实 K/V 写进这些 GPU Block。但在 <code>SchedulingPolicy.PRIORITY</code> 下，同一个 <code>schedule()</code> 调用里排在后面的高优先级请求可能会因为剩余空闲块耗尽，反手抢占前面刚刚被调度的低优先级请求（命中 <code>preempted_req in scheduled_running_reqs</code> 分支）：
+      </p>
+
+<pre><code>  Scheduler.schedule()（同一步内，SchedulingPolicy.PRIORITY）
+  ─────────────────────────────────────────────────────────────────────────────
+  1. 低优先级请求 Req A：调用 allocate_slots()
+       └─&gt; coordinator.cache_blocks() 将 block_hash(A) -&gt; Block #9 写入前缀缓存
+           （此时 Block #9 显存里还是未初始化 / 旧请求残留的脏数据！）
+  2. 高优先级请求 Req B（排在 self.running 后面）：需要分配新块，显存不足
+       └─&gt; 抢占已进入 scheduled_running_reqs 的 Req A：
+             • 将 Req A 从 scheduled_running_reqs 与 num_scheduled_tokens 中移除
+             • 调用 _preempt_request(Req A) -&gt; free_blocks(req_to_blocks)
+             • 本步 Forward 根本不会为 Req A 执行！
+  3. BlockPool.free_blocks()
+       └─&gt; Block #9 仍然带着 block_hash != None，被挂到 free_block_queue 尾部
+           （排在未 Hash 块和更老空闲块的后面）。
+       └─&gt; Req B 从队列头部拿走足够空闲块，Block #9 原封不动留在缓存表里！
+  4. 后续同前缀请求 Req C 到来
+       └─&gt; 前缀缓存 HIT Block #9 -&gt; 直接读取未计算的 GPU 显存！</code></pre>
+
+      <h2>2. 为什么“毒块”总能躲过覆写？</h2>
+      <p>
+        有两个机制叠加在一起，让这个 Bug 在真实负载下非常容易稳定复现：
+      </p>
+      <ul>
+        <li>
+          <strong><code>_preempt_request()</code> 只释放了请求到 Block 的映射：</strong>
+          虽然 <code>MambaManager.pop_blocks_for_free</code> 会清理游离的 <code>_pending_prefill_checkpoints</code>，但常规 FullAttention / Mamba 的 <code>req_to_blocks</code> 对应 Hash 仍留在 <code>BlockPool.cached_block_hash_to_block</code> 中。
+        </li>
+        <li>
+          <strong><code>BlockPool.free_blocks()</code> 刻意把带 Hash 的块放到队尾：</strong>
+          为了提高 Prefix Cache 命中率，释放带 Hash 的 Block 时会排在无 Hash 尾块和更早释放块的后面。高优先级请求 Req B 抢占后往往只需要从队列头部取走几个未 Hash 块就够了，Block #9 于是安然无恙地带着“伪造已计算”的 Hash 留在池子里。
+        </li>
+      </ul>
+      <p>
+        而且这条路径覆盖两种边界形态：（a）本步新分配且刚凑够整块的 Block；（b）上一步原本是未写满的 partial block、这一步刚被补齐却<strong>没有新分配 Block</strong> 的槽位——如果只清理新分配 Block 就会漏掉后者。
+      </p>
+
+      <h2>3. PR <code>#73405</code> 的修复方案</h2>
+      <p>
+        修复思路非常明确：只要一个本步刚被调度的请求在 Forward 前被抢占，就必须把超过其已计算边界 <code>num_computed_tokens</code> 的缓存 Hash 彻底回滚：
+      </p>
+      <ul>
+        <li>
+          <strong>新增 <code>KVCacheCoordinator.evict_uncomputed_blocks(request_id, num_computed_tokens)</code></strong>（<code>vllm/v1/core/kv_cache_coordinator.py</code>）及 <code>KVCacheManager</code> 薄包装（<code>vllm/v1/core/kv_cache_manager.py</code>）：
+          遍历每个启用缓存的 single-type manager 的 <code>blocks[num_computed_tokens // manager.block_size:]</code>，找出非空且 <code>block_hash_num_tokens &gt; num_computed_tokens</code> 的已缓存块，通过 <code>manager.block_pool.evict_blocks(block_ids)</code> 驱逐——同步覆盖多池协调器、KV Cache 事件通知、二级 Hash 清理，并重置 <code>block.block_hash</code> 使随后的 <code>free_blocks()</code> 把它们作为无 Hash 空闲块归还。
+        </li>
+        <li>
+          <strong>在 <code>Scheduler.schedule()</code> 抢占分支接入</strong>（<code>vllm/v1/core/sched/scheduler.py</code>）：
+          在 <code>if preempted_req in scheduled_running_reqs:</code> 分支中、调用 <code>self._preempt_request(...)</code> 之前，先调用 <code>self.kv_cache_manager.evict_uncomputed_blocks(preempted_req_id, preempted_req.num_computed_tokens)</code>。
+        </li>
+        <li>
+          <strong>回归测试矩阵</strong>（<code>tests/v1/core/test_priority_preemption_bug.py</code>）：
+          新增 <code>test_priority_preemption_evicts_uncomputed_cached_blocks</code>（整块场景）和 <code>test_priority_preemption_evicts_partial_block_completed_in_same_step</code>（同 step 补齐 partial block 场景），并扩展 <code>test_priority_preemption_rolls_back_mamba_prefill_checkpoint</code> 同时校验 FullAttention group 0 越界 Hash 已被清空。
+        </li>
+      </ul>
+
+      <h2>4. 更普遍的启示：预索引必须配对事务式回滚</h2>
+      <p>
+        只要调度器在设备计算或异步 DMA 真正落盘<em>之前</em>就抢先注册了缓存索引，那么抢占、<code>reset()</code> 和异常中止就必须充当严格的回滚屏障：
+      </p>
+      <ul>
+        <li>
+          <strong>跨实现同步：</strong><code>#73405</code> 合入后，维护者 <code>@njhill</code> 立刻将这一语义同步给了正在推进的 Rust KV Cache Manager（<a href="https://github.com/vllm-project/vllm/pull/72882"><code>#72882</code></a>），确保 Python 与 Rust 版本保持一致。
+        </li>
+        <li>
+          <strong>用纯 CPU 状态机自动化拦截：</strong>我们把这类生命周期不变量沉淀进了 <a href="https://github.com/vllm-project/vllm/issues/74139">vLLM RFC #74139</a> 的 <strong>统一生命周期契约（I1–I5）</strong>（Phase 1 纯 CPU 套件在 <a href="https://github.com/vllm-project/vllm/pull/74929"><code>#74929</code></a>），并开源了独立复现脚手架 <a href="https://github.com/TongLiu678/kv-lifecycle-conformance"><code>kv-lifecycle-conformance</code></a>，在不到 2 秒的纯 CPU 随机交错测试里就能抓出同 step 抢占与 reset 竞态。
+        </li>
+      </ul>
+      <p>
+        如果你也在开发 KV Cache 管理器、调度器或 Offloading Connector，强烈建议把“同 step 抢占 + partial block 补齐”加入基础单测——别让一个静默 Prefix Hit 在线上悄无声息地污染输出。
+      </p>
+    </main>
+
+    <footer class="site-footer">
+      <a href="../../../">← 返回主页</a> · <a href="../">Read in English</a> · <a href="../../kv-offload-lifecycle-bugs/zh/">KV Offload 5 类生命周期 Bug</a> · <a href="https://github.com/TongLiu678">GitHub (@TongLiu678)</a>
+    </footer>
+  </div>
+</body>
+</html>
