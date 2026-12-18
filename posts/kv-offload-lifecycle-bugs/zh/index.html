@@ -206,7 +206,7 @@
         多机 GPU CI 成本高、周期长，而且极难稳定触发诸如“同 step 抢占撞上刚写入的 block hash”或“session 销毁卡在 <code>record_prefetch_result</code> 前后”的毫秒级交错。把生命周期抽象成可参数化的纯 CPU 状态机，每类后端只需几十行适配层，就能在每次提交时用数百个随机种子提前把并发坑堵死在合入之前。
       </p>
       <p>
-        接下来我会继续推动 <a href="https://github.com/vllm-project/vllm/pull/74929">#74929</a> 合入并补齐多 KV 组（hybrid）、Disk 后端以及 <code>NIXL</code> / <code>LMCacheConnectorV1</code> 适配器；同时也在整理一套轻量的、跨框架可复用的 KV 生命周期属性测试脚手架，欢迎关注与交流。
+        接下来我会继续推动 <a href="https://github.com/vllm-project/vllm/pull/74929">#74929</a> 合入并补齐多 KV 组（hybrid）、Disk 后端以及 <code>NIXL</code> / <code>LMCacheConnectorV1</code> 适配器；对应的纯 CPU I1–I5 一致性测试脚手架与 6 类故障复现模型已经开源在 <a href="https://github.com/TongLiu678/kv-lifecycle-conformance"><code>TongLiu678/kv-lifecycle-conformance</code></a>，欢迎体验与 Star。
       </p>
     </main>
 

@@ -206,7 +206,7 @@
         Multi-node GPU CI catches throughput regressions too late and rarely hits rare interleavings—like a priority preemption landing in the exact same scheduler step as block allocation, or a session removal landing between <code>_cb_jobs.pop()</code> and <code>record_prefetch_result()</code>. A fast, deterministic CPU state-machine harness lets every connector author run hundreds of adversarial seeds on every commit before touching a single GPU.
       </p>
       <p>
-        Next, I am working on landing Phase 1 (<a href="https://github.com/vllm-project/vllm/pull/74929">#74929</a>) and expanding Phase 2 coverage for hybrid multi-group configs, disk backends, and <code>NIXL</code> / <code>LMCacheConnectorV1</code>, alongside packaging a lightweight, framework-agnostic KV-lifecycle property-testing kit so teams outside vLLM can reuse the same state-machine invariants.
+        Next, I am working on landing Phase 1 (<a href="https://github.com/vllm-project/vllm/pull/74929">#74929</a>) and expanding Phase 2 coverage for hybrid multi-group configs, disk backends, and <code>NIXL</code> / <code>LMCacheConnectorV1</code>. You can run the standalone pure-CPU I1–I5 conformance harness and all six fault-model reproductions right now in <a href="https://github.com/TongLiu678/kv-lifecycle-conformance"><code>TongLiu678/kv-lifecycle-conformance</code></a>.
       </p>
     </main>
 

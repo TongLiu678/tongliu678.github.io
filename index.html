@@ -53,7 +53,21 @@
             <a href="posts/kv-offload-lifecycle-bugs/zh/">中文版</a>
           </p>
           <p>
-            A cross-codebase synthesis of scheduler/worker lifecycle bugs caught across five LLM inference and KV-transfer systems—covering pin/lock leaks, exception teardown gaps, capacity accounting drift, <code>reset()</code> vs. late DMA races, and epoch-taint bugs—together with the I1–I5 conformance contract from vLLM RFC <code>#74139</code>.
+            A cross-codebase synthesis of scheduler/worker lifecycle bugs caught across five LLM inference and KV-transfer systems—covering pin/lock leaks, exception teardown gaps, capacity accounting drift, <code>reset()</code> vs. late DMA races, and epoch-taint bugs—together with the I1–I5 conformance contract from vLLM RFC <code>#74139</code> and the standalone <a href="https://github.com/TongLiu678/kv-lifecycle-conformance"><code>kv-lifecycle-conformance</code></a> harness.
+          </p>
+        </div>
+
+        <div class="post-card">
+          <h3>
+            <a href="https://github.com/TongLiu678/kv-lifecycle-conformance">
+              kv-lifecycle-conformance (Open-Source Tool)
+            </a>
+          </h3>
+          <p class="meta-line">
+            Python 3.10+ · Zero Dependencies · Apache-2.0
+          </p>
+          <p>
+            Pure-CPU lifecycle contract (I1–I5) and randomized state-machine conformance harness for LLM KV-cache offloading, packaged with 6 minimal fault models reproducing real upstream bugs across vLLM, LMCache, NIXL, and Mooncake.
           </p>
         </div>
       </section>
