@@ -3,212 +3,424 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Tong Liu (刘通) — LLM Inference Systems, AI Agents &amp; Formal Co-Design</title>
-  <meta name="description" content="Tong Liu (刘通) — Ph.D. Student at CAS, M.Eng. Tsinghua. Working on LLM Inference Systems (vLLM, LMCache, NIXL), AI Agents, and Hardware &amp; Formal Co-Design.">
+  <title>Tong Liu (刘通) — LLM Inference Systems &amp; Verifiable Agent Infrastructure</title>
+  <meta name="description" content="Tong Liu (刘通) — Ph.D. Student at CAS, M.Eng. Tsinghua (Top 10%), Boston University Ph.D. Fellow offer. Upstream contributor to vLLM, LMCache, NVIDIA NIXL, and Lean Physlib.">
+  <meta name="theme-color" content="#FAF8F5">
+  <script>
+    (function () {
+      var theme = "auto";
+      try {
+        var saved = localStorage.getItem("theme");
+        if (saved === "light" || saved === "dark") { theme = saved; }
+      } catch (e) {}
+      if (theme === "auto") {
+        theme = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      }
+      document.documentElement.setAttribute("data-theme", theme);
+      var tint = document.querySelector('meta[name="theme-color"]');
+      if (tint) { tint.setAttribute("content", theme === "dark" ? "#111418" : "#FAF8F5"); }
+    })();
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:ital,opsz,wght@0,8..60,400..700;1,8..60,400..600&family=Source+Sans+3:ital,wght@0,400..700;1,400&family=Source+Code+Pro:wght@400..500&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="assets/style.css">
 </head>
 <body>
-  <div class="container">
-    <header class="site-header">
-      <nav class="site-nav">
-        <a class="brand" href="./">Tong Liu (刘通)</a>
-        <div class="links">
+  <nav class="top-nav" aria-label="Primary navigation">
+    <div class="top-nav-inner">
+      <a class="top-brand" href="./">Tong Liu</a>
+      <div class="top-nav-right">
+        <div class="top-nav-links">
+          <a href="#about">About</a>
+          <a href="#work">Work</a>
           <a href="#writing">Writing</a>
-          <a href="#upstream">Upstream Work</a>
-          <a href="#publications">Publications</a>
-          <a href="https://github.com/TongLiu678">GitHub</a>
+          <a href="#background">Background</a>
+          <a href="assets/TongLiu_CV.pdf" target="_blank" rel="noopener">CV</a>
         </div>
-      </nav>
-      <h1>Tong Liu (刘通)</h1>
-      <p class="subtitle">
-        Ph.D. Student, Chinese Academy of Sciences (CAS) · M.Eng., Tsinghua University
-      </p>
-      <p class="meta-line">
-        Focus: <strong>LLM Inference Systems</strong> (<code>vLLM</code> / <code>LMCache</code> / <code>NVIDIA NIXL</code>) ·
-        <strong>AI Agents &amp; Multi-Machine Scheduling</strong> ·
-        <strong>Hardware &amp; Formal Co-Design</strong> (<code>Lean 4</code> / EDA)
-      </p>
-      <p class="meta-line">
-        <a href="https://github.com/TongLiu678">github.com/TongLiu678</a> ·
-        <code>tongliu6556@gmail.com</code> ·
-        <code>lt20@tsinghua.org.cn</code>
-      </p>
-      <blockquote>
-        I build tools for running AI agents across machines and making distributed LLM KV-cache systems provably reliable under preemption, reset, and async failure.
-      </blockquote>
-    </header>
+        <button class="theme-switch" type="button" role="switch" aria-checked="false" aria-label="Toggle dark mode" title="Day / night">
+          <span class="theme-switch-thumb" aria-hidden="true"></span>
+          <svg class="theme-switch-icon theme-switch-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
+          <svg class="theme-switch-icon theme-switch-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+        </button>
+      </div>
+    </div>
+  </nav>
 
-    <main>
-      <section id="writing">
-        <h2>Writing</h2>
-        <div class="post-card">
-          <h3>
-            <a href="posts/rattle-591-wrong-yeses/">
-              What 591 Wrong Yeses Tell Us About AI-Written Formal Verification
-            </a>
-          </h3>
-          <p class="meta-line">
-            December 19, 2026 · Threat Model Analysis · Formal Verification ·
-            <a href="posts/rattle-591-wrong-yeses/">English</a>
-          </p>
-          <p>
-            Reading <code>anthropics/rattle</code>’s soundness record end to end: <code>591</code> wrong yeses, <code>21/31</code> false admissions in the cache rather than type theory, and a <code>410k</code> vs. <code>17k</code> LOC elaborator-to-kernel ratio. Covers misleading contracts, unverified boundaries above and below MIR, and the bug-planting rule from Step 12 of <code>skills/rattle/references/large.md</code>.
-          </p>
+  <div class="home-shell">
+    <aside class="profile-sticky" aria-label="Profile">
+      <div class="surface profile-card">
+        <img class="portrait" src="assets/portrait.jpg" width="152" height="152" alt="Illustrated portrait of Tong Liu">
+        <h1 class="profile-name">Tong Liu</h1>
+        <p class="profile-name-zh">刘 通</p>
+        <p class="profile-role">Ph.D. Student · AI Systems</p>
+        <p class="profile-org">Chinese Academy of Sciences (CAS)<br>M.Eng., Tsinghua University (Top 10%)</p>
+        <a class="profile-email" href="mailto:tongliu6556@gmail.com">tongliu6556@gmail.com</a>
+
+        <div class="profile-rule" aria-hidden="true"></div>
+
+        <div class="profile-pills">
+          <a class="pill-btn pill-btn--primary" href="assets/TongLiu_CV.pdf" target="_blank" rel="noopener">CV (PDF)</a>
+          <a class="pill-btn" href="https://github.com/TongLiu678" target="_blank" rel="noopener">GitHub</a>
+          <a class="pill-btn" href="mailto:lt20@tsinghua.org.cn">Email</a>
         </div>
 
-        <div class="post-card">
-          <h3>
-            <a href="posts/pure-cpu-kv-offload-conformance/">
-              Testing Async KV-Offload Lifecycles on Pure CPU: Catching Pin Leaks, Double-Frees, and Preemption Races in &lt; 2 Seconds
-            </a>
-          </h3>
-          <p class="meta-line">
-            December 18, 2026 · Engineering Deep Dive · vLLM Conformance ·
-            <a href="posts/pure-cpu-kv-offload-conformance/">English</a>
-          </p>
+        <div class="status-badge">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span>Open to AI Infra &amp; Agent Sandbox internships and collaborations</span>
+        </div>
+      </div>
+    </aside>
+
+    <main class="home-main">
+      <!-- About -->
+      <section id="about" class="surface card-section">
+        <div class="section-header">
+          <h2 class="section-title">About</h2>
+        </div>
+        <div class="bio">
           <p>
-            How pairing real <code>Scheduler</code> + <code>BlockPool</code> state transitions with the five invariants (I1–I5) from <a href="https://github.com/vllm-project/vllm/issues/74139">vLLM RFC #74139</a> and <a href="https://github.com/vllm-project/vllm/pull/74929">PR #74929</a> catches zero-hit leaks, refused NIXL handle DMA hazards, same-step preemption corruption, and reset callback races on pure CPU—plus <code>57.6 ms</code> 100-seed fuzzing in <a href="https://github.com/TongLiu678/kv-lifecycle-conformance"><code>kv-lifecycle-conformance</code></a>.
+            I am a Ph.D. student in AI Systems at the <strong>Chinese Academy of Sciences (CAS)</strong>, working on <strong>LLM inference infrastructure</strong>, <strong>verifiable agent sandboxes</strong>, and <strong>formal hardware/software co-design</strong>. Previously, I earned my M.Eng. from <strong>Tsinghua University</strong> (Second-Class Scholarship, Rank 3/30) and received a full-fellowship Ph.D. admission offer from <strong>Boston University</strong> (2025, declined).
+          </p>
+          <blockquote class="bio-quote">
+            “I build tools for running AI agents across machines. I want to be able to go for a swim, come back, and see which branches of an investigation actually advanced the original question—without running out of memory or drifting off the main trunk.”
+          </blockquote>
+          <p>
+            My upstream code runs inside the core serving stack used by frontier models such as DeepSeek-V3 and Qwen: <strong>13 merged PRs across 6 production repositories</strong> (<code>vLLM</code>, <code>LMCache</code>, <code>NVIDIA Dynamo NIXL</code>, <code>Lean Physlib</code>, and <code>EwokOS</code>), <strong>2 cited vLLM design RFCs</strong>, and <strong>15+ maintainer-confirmed bugfixes</strong> uncovered through peer code reviews.
           </p>
         </div>
-
-        <div class="post-card">
-          <h3>
-            <a href="posts/vllm-priority-preemption-kv-leak/">
-              Anatomy of a Silent KV-Cache Leak in vLLM Priority Preemption (#73405)
-            </a>
-          </h3>
-          <p class="meta-line">
-            December 18, 2026 · Bug Postmortem ·
-            <a href="posts/vllm-priority-preemption-kv-leak/">English</a> ·
-            <a href="posts/vllm-priority-preemption-kv-leak/zh/">中文版</a>
-          </p>
-          <p>
-            How eager prefix hashing in <code>Scheduler.schedule()</code> collided with same-step priority preemption to serve uncomputed GPU KV blocks across requests (independently reproduced on H200), and the rollback invariant in merged <a href="https://github.com/vllm-project/vllm/pull/73405">vLLM #73405</a>.
-          </p>
-        </div>
-
-        <div class="post-card">
-          <h3>
-            <a href="posts/kv-offload-lifecycle-bugs/">
-              Five Lifecycle Bug Classes in LLM KV Offloading (vLLM, LMCache, SGLang, NIXL, Mooncake) — and a Unified Conformance Contract
-            </a>
-          </h3>
-          <p class="meta-line">
-            December 2026 · Deep Dive ·
-            <a href="posts/kv-offload-lifecycle-bugs/">English</a> ·
-            <a href="posts/kv-offload-lifecycle-bugs/zh/">中文版</a>
-          </p>
-          <p>
-            A cross-codebase synthesis of scheduler/worker lifecycle bugs caught across five LLM inference and KV-transfer systems—covering pin/lock leaks, exception teardown gaps, capacity accounting drift, <code>reset()</code> vs. late DMA races, and epoch-taint bugs—together with the I1–I5 conformance contract from vLLM RFC <code>#74139</code> and the standalone <a href="https://github.com/TongLiu678/kv-lifecycle-conformance"><code>kv-lifecycle-conformance</code></a> harness.
-          </p>
-        </div>
-
-        <div class="post-card">
-          <h3>
-            <a href="https://github.com/TongLiu678/kv-lifecycle-conformance">
-              kv-lifecycle-conformance (Open-Source Tool)
-            </a>
-          </h3>
-          <p class="meta-line">
-            Python 3.10+ · Zero Dependencies · Apache-2.0
-          </p>
-          <p>
-            Pure-CPU lifecycle contract (I1–I5) and randomized state-machine conformance harness for LLM KV-cache offloading, packaged with 6 minimal fault models reproducing real upstream bugs across vLLM, LMCache, NIXL, and Mooncake.
-          </p>
+        <div class="focus-strip" aria-label="Focus areas">
+          <span class="focus-label">Focus</span>
+          <span class="focus-item">LLM Inference &amp; KV Cache</span>
+          <span class="focus-item">Verifiable Agent Sandboxes</span>
+          <span class="focus-item">AI Chip &amp; Formal Co-Design</span>
         </div>
       </section>
 
-      <section id="upstream">
-        <h2>Selected Upstream Work</h2>
-        <p>
-          <strong>13 merged PRs across 6 open-source repositories</strong>, <strong>2 vLLM design RFCs</strong>, and <strong>15+ confirmed code-review fixes</strong>:
-        </p>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Project</th>
-                <th>Merged PRs &amp; RFCs</th>
-                <th>Focus</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td><strong>vLLM</strong></td>
-                <td>
-                  <a href="https://github.com/vllm-project/vllm/pull/73405">#73405</a>,
-                  <a href="https://github.com/vllm-project/vllm/pull/72328">#72328</a>,
-                  <a href="https://github.com/vllm-project/vllm/pull/72419">#72419</a>,
-                  <a href="https://github.com/vllm-project/vllm/pull/73333">#73333</a>,
-                  <a href="https://github.com/vllm-project/vllm/pull/73351">#73351</a><br>
-                  RFCs <a href="https://github.com/vllm-project/vllm/issues/74139">#74139</a>,
-                  <a href="https://github.com/vllm-project/vllm/issues/74140">#74140</a>
-                </td>
-                <td>Priority preemption uncomputed-block eviction (H200-reproduced), shared T1 ARC prefix tracking, <code>HIT_PENDING</code> event residency, NIXL handle cleanup, zero-hit plan release, KV offload conformance suite (<a href="https://github.com/vllm-project/vllm/pull/74929">#74929</a>), and Hybrid Mamba preemption review (<a href="https://github.com/vllm-project/vllm/pull/75456">#75456</a>).</td>
-              </tr>
-              <tr>
-                <td><strong>LMCache</strong></td>
-                <td>
-                  <a href="https://github.com/LMCache/LMCache/pull/7236">#7236</a>,
-                  <a href="https://github.com/LMCache/LMCache/pull/7235">#7235</a>
-                </td>
-                <td>ARC ghost-hit promotion on reservation, locked-key protection in <code>NativeConnectorL2Adapter.delete</code>, SDK read-lock leak fixes (<a href="https://github.com/LMCache/LMCache/pull/7405">#7405</a>), and CacheBlend TOCTOU reviews (<a href="https://github.com/LMCache/LMCache/pull/7495">#7495</a>).</td>
-              </tr>
-              <tr>
-                <td><strong>NVIDIA NIXL</strong></td>
-                <td><a href="https://github.com/ai-dynamo/nixl/pull/2919">#2919</a></td>
-                <td>Per-item copy callback failure isolation test coverage for <code>upsert_many</code> in the Python Store bindings.</td>
-              </tr>
-              <tr>
-                <td><strong>Lean Physlib</strong></td>
-                <td>
-                  <a href="https://github.com/leanprover-community/physlib/pull/2325">#2325</a>,
-                  <a href="https://github.com/leanprover-community/physlib/pull/2374">#2374</a>
-                </td>
-                <td>Formalized bundled <code>StokesVector</code> and polarization cone properties (26 lemmas) in Lean 4; lint cleanup across 18 modules.</td>
-              </tr>
-              <tr>
-                <td><strong>EwokOS</strong></td>
-                <td>
-                  <a href="https://github.com/MisaZhu/ewokos.hardwares/pull/41">#41</a>,
-                  <a href="https://github.com/MisaZhu/ewokos.hardwares/pull/43">#43</a>,
-                  <a href="https://github.com/MisaZhu/ewokos.projects/pull/21">#21</a>
-                </td>
-                <td>Hardened <code>gpud</code> VA bounds, compute payload validation, SSBO snapshotting, and KUDA host 46-API conformance suite.</td>
-              </tr>
-            </tbody>
-          </table>
+      <!-- Recent Highlights -->
+      <section id="highlights" class="surface card-section">
+        <div class="section-header">
+          <h2 class="section-title">Recent Highlights</h2>
+          <span class="section-note">Dec 2026</span>
         </div>
-      </section>
-
-      <section id="publications">
-        <h2>Selected Publications</h2>
-        <ul>
-          <li>
-            Yang, J., Pan, T., <strong>Liu, T.</strong>, et al.
-            <em>Angular-Inertia Regulated Stable and Nanoscale Sensing of Single Molecules Using Nanopore-In-A-Tube.</em>
-            <strong>Advanced Materials</strong>, 2025, 37(2), 2400018 (Back Cover).
-            <a href="https://doi.org/10.1002/adma.202400018">DOI</a>
+        <ul class="news-list">
+          <li class="news-item">
+            <span class="news-date">2026.12</span>
+            <span><a href="https://github.com/vllm-project/vllm/pull/73405">vLLM #73405</a> merged: fixed silent cross-request KV leakage under same-step priority preemption — independently reproduced on H200 and <strong>synced to vLLM's Rust implementation</strong> post-merge.</span>
           </li>
-          <li>
-            <strong>Liu, T.</strong>, Yu, S., Zhu, X., et al.
-            <em>In-situ Detection Method for Microplastics in Water by Polarized Light Scattering.</em>
-            <strong>Frontiers in Marine Science</strong>, 2021, 8, 739683 (First Author, 51 citations).
-            <a href="https://doi.org/10.3389/fmars.2021.739683">DOI</a>
+          <li class="news-item">
+            <span class="news-date">2026.12</span>
+            <span>vLLM RFC <a href="https://github.com/vllm-project/vllm/issues/74139">#74139</a> (unified KV offload lifecycle contract) <strong>cited twice</strong> by vLLM contributor <code>RobertLucian</code> (<a href="https://github.com/vllm-project/vllm/pull/73356">#73356</a>, <a href="https://github.com/vllm-project/vllm/pull/73380">#73380</a>); open-sourced <a href="https://github.com/TongLiu678/kv-lifecycle-conformance"><code>kv-lifecycle-conformance</code></a> (Phase 1 PR <a href="https://github.com/vllm-project/vllm/pull/74929">#74929</a>).</span>
           </li>
-          <li>
-            <strong>Liu, T.</strong>
-            <em>Simultaneous Measurement of Polarization and Excitation-Emission Spectrum of Suspended Particles in Water.</em>
-            <strong>arXiv:2410.22786</strong>, 2024.
-            <a href="https://arxiv.org/abs/2410.22786">arXiv</a>
+          <li class="news-item">
+            <span class="news-date">2026.12</span>
+            <span>vLLM RFC <a href="https://github.com/vllm-project/vllm/issues/74140">#74140</a> demonstrated <strong>13.2% lower mean latency</strong> on MATH-500 8-branch rollouts (Qwen2.5-3B-Instruct, NVIDIA L4) via full-branch launch and dynamic pruning.</span>
+          </li>
+          <li class="news-item">
+            <span class="news-date">2026.12</span>
+            <span><strong>15+ maintainer-confirmed bugfixes</strong> via peer code reviews across vLLM &amp; LMCache, publicly credited by upstream authors (<a href="https://github.com/vllm-project/vllm/pull/73380#issuecomment-7652085484"><code>vllm#73380</code></a>, <a href="https://github.com/LMCache/LMCache/pull/7409#issuecomment-7654733674"><code>LMCache#7409</code></a>).</span>
+          </li>
+          <li class="news-item">
+            <span class="news-date">2026.12</span>
+            <span>Core polarization module merged into <strong>Lean Physlib</strong> (<a href="https://github.com/leanprover-community/physlib/pull/2325">#2325</a>, 26 lemmas across the 100+-contributor, 7,900+-theorem library), co-reviewed with Oxford DPhil maintainer Zhi Kai Pong.</span>
           </li>
         </ul>
       </section>
-    </main>
 
-    <footer class="site-footer">
-      © 2026 Tong Liu (刘通) · <a href="https://github.com/TongLiu678">GitHub</a>
-    </footer>
+      <!-- Selected Work -->
+      <section id="work" class="surface card-section">
+        <div class="section-header">
+          <h2 class="section-title">Selected Work</h2>
+          <span class="section-note">3 Pillars · 13 Merged PRs</span>
+        </div>
+
+        <div class="work-pillars">
+          <article class="pillar-card">
+            <p class="pillar-eyebrow">01 · LLM Inference Systems &amp; Multi-Machine KV Serving</p>
+            <h3>Upstream Serving Reliability, <code>TreeSteer</code> &amp; Disaggregated KV</h3>
+            <p>
+              Shipped lifecycle, ARC eviction, and async-handle fixes into PyTorch-ecosystem serving stacks (vLLM, LMCache, NVIDIA NIXL). Built <code>TreeSteer</code> and <code>Borrow-Federated-LLM</code> from real high-intensity agent workloads (hundreds of billions of cached tokens, ~2,000 turns/day) with task-tree hot drift correction and bidirectional USB-C KV borrowing.
+            </p>
+            <p class="pillar-metrics">
+              <strong>Impact:</strong> 5 vLLM + 2 LMCache + 1 NIXL PRs merged · <strong>22</strong> live sessions hot-corrected · <strong>10.19×</strong> USB-C KV-borrow TTFT speedup · <strong>1.87×</strong> INT8 PD throughput (<strong>1.1 ms</strong> put tail wait) · <strong>69.16%</strong> APC hit rate across 3,826 multi-lens requests.
+            </p>
+            <div class="pillar-links">
+              <a class="micro-pill" href="https://github.com/TongLiu678/kv-lifecycle-conformance" target="_blank" rel="noopener">kv-lifecycle-conformance ↗</a>
+              <a class="micro-pill" href="posts/vllm-priority-preemption-kv-leak/">#73405 Postmortem</a>
+              <a class="micro-pill" href="https://github.com/vllm-project/vllm/issues/74139" target="_blank" rel="noopener">RFC #74139 ↗</a>
+            </div>
+          </article>
+
+          <article class="pillar-card">
+            <p class="pillar-eyebrow">02 · Verifiable Agent Sandboxes &amp; Differential Review Gates</p>
+            <h3><code>review-gate</code>, <code>OpenEnv</code> / <code>Harbor</code> &amp; Fast-Path Control Planes</h3>
+            <p>
+              Built <code>review-gate</code>, an isolated <code>python3 -I</code> differential Auto-Witness runner and per-maintainer twin that turns real PR histories into executable regression checks, plus SWE-bench false-pass isolation (126 screening vs. 45 hidden tests). Paired with typed <code>OpenEnv</code> / <code>Harbor</code> sandbox compilation and zero-dependency MCP gating (<code>cps-plane</code>).
+            </p>
+            <p class="pillar-metrics">
+              <strong>Impact:</strong> Offline FPR <strong>−29.1 pp</strong> · Colab L4 Qwen-14B F<sub>0.5</sub> <strong>0 → 0.7292</strong> · Twin AUC <strong>0.8900</strong> (10.0% clean FPR) · <strong>12/12</strong> forged-candidate rejection · <code>cps-plane</code> bypassed <strong>91.51%</strong> of 3,417 items at 0 LLM tokens (<strong>−96.67%</strong> est. tokens).
+            </p>
+            <div class="pillar-links">
+              <a class="micro-pill" href="https://github.com/vllm-project/vllm/issues/74140" target="_blank" rel="noopener">Tree-Pinning RFC #74140 ↗</a>
+              <a class="micro-pill" href="assets/TongLiu_CV.pdf" target="_blank" rel="noopener">Full Specs in CV</a>
+            </div>
+          </article>
+
+          <article class="pillar-card">
+            <p class="pillar-eyebrow">03 · AI Chip Co-Design, RTL &amp; Formal Verification</p>
+            <h3><code>ai4chip</code>, <code>Tree-KV CIM</code>, Lean 4 Proofs &amp; Driver Isolation</h3>
+            <p>
+              Completed an <code>8×8</code> INT4 digital CIM standard-cell P&amp;R flow and a 4-tile 64-branch <code>Tree-KV CIM</code> Verilog-2005 RTL cluster driven by real <code>TreeSteer</code> traces. Combined Yosys + Z3 SMT safe envelopes, unbounded <em>k</em>-induction on <code>tree_kv_mvcc_hardened</code>, Lean 4 <code>Physlib</code> proofs, and <code>EwokOS</code> GPU driver hardening.
+            </p>
+            <p class="pillar-metrics">
+              <strong>Impact:</strong> <strong>2×</strong> faster CIM core latency (320 → 160 ns, +15.1% area) · <strong>65,315</strong> Yosys cells (0 warnings) · SRAM overflow <strong>5,144 → 0</strong> · SMT proofs over <strong>2<sup>140</sup></strong> inputs · 2 Physlib + 3 EwokOS PRs merged.
+            </p>
+            <div class="pillar-links">
+              <a class="micro-pill" href="https://github.com/leanprover-community/physlib/pull/2325" target="_blank" rel="noopener">physlib #2325 ↗</a>
+              <a class="micro-pill" href="https://github.com/MisaZhu/ewokos.hardwares/pull/41" target="_blank" rel="noopener">ewokos #41 ↗</a>
+              <a class="micro-pill" href="posts/rattle-591-wrong-yeses/">Rattle Soundness Audit</a>
+            </div>
+          </article>
+        </div>
+
+        <details class="ledger">
+          <summary>Full Upstream Contribution Ledger (13 Merged PRs · 2 RFCs · 15+ Review Fixes)</summary>
+          <div class="ledger-body">
+            <h4 style="margin: 0.9rem 0 0.45rem; font-size: 0.95rem;">Merged PRs &amp; Design RFCs</h4>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Repository</th>
+                    <th>Merged PRs &amp; RFCs</th>
+                    <th>Scope</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>vLLM</strong></td>
+                    <td>
+                      <a href="https://github.com/vllm-project/vllm/pull/73405">#73405</a>,
+                      <a href="https://github.com/vllm-project/vllm/pull/72328">#72328</a>,
+                      <a href="https://github.com/vllm-project/vllm/pull/72419">#72419</a>,
+                      <a href="https://github.com/vllm-project/vllm/pull/73333">#73333</a>,
+                      <a href="https://github.com/vllm-project/vllm/pull/73351">#73351</a><br>
+                      RFCs <a href="https://github.com/vllm-project/vllm/issues/74139">#74139</a>,
+                      <a href="https://github.com/vllm-project/vllm/issues/74140">#74140</a>
+                    </td>
+                    <td>Priority preemption uncomputed-block eviction (H200-reproduced, synced to Rust impl), shared T1 ARC prefix tracking (co-iterated with <code>orozery</code>), <code>HIT_PENDING</code> residency, NIXL handle cleanup, zero-hit plan release, and conformance PR (<a href="https://github.com/vllm-project/vllm/pull/74929">#74929</a>).</td>
+                  </tr>
+                  <tr>
+                    <td><strong>LMCache</strong></td>
+                    <td>
+                      <a href="https://github.com/LMCache/LMCache/pull/7236">#7236</a>,
+                      <a href="https://github.com/LMCache/LMCache/pull/7235">#7235</a>
+                    </td>
+                    <td>ARC ghost-hit promotion on reservation (first-pass) and locked-key protection in <code>NativeConnectorL2Adapter.delete</code>.</td>
+                  </tr>
+                  <tr>
+                    <td><strong>NVIDIA NIXL</strong></td>
+                    <td><a href="https://github.com/ai-dynamo/nixl/pull/2919">#2919</a></td>
+                    <td>Per-item copy callback failure isolation test coverage for <code>upsert_many</code> in Python Store bindings.</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Lean Physlib</strong></td>
+                    <td>
+                      <a href="https://github.com/leanprover-community/physlib/pull/2325">#2325</a>,
+                      <a href="https://github.com/leanprover-community/physlib/pull/2374">#2374</a>
+                    </td>
+                    <td>Bundled <code>StokesVector</code> &amp; polarization cone properties (26 lemmas, 6 canonical states) co-reviewed with Zhi Kai Pong; lint cleanup across 18 modules.</td>
+                  </tr>
+                  <tr>
+                    <td><strong>EwokOS</strong></td>
+                    <td>
+                      <a href="https://github.com/MisaZhu/ewokos.hardwares/pull/41">#41</a>,
+                      <a href="https://github.com/MisaZhu/ewokos.hardwares/pull/43">#43</a>,
+                      <a href="https://github.com/MisaZhu/ewokos.projects/pull/21">#21</a>
+                    </td>
+                    <td>Hardened <code>gpud</code> VA bounds, compute payload validation, SSBO snapshotting, and KUDA host 46-API conformance suite.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <h4 style="margin: 1.1rem 0 0.45rem; font-size: 0.95rem;">Maintainer-Confirmed Peer Reviews (15+ Fixes)</h4>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>PR Discussion</th>
+                    <th>Fixes</th>
+                    <th>Verified Findings</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><a href="https://github.com/vllm-project/vllm/pull/73380#issuecomment-7652085484"><strong>vLLM #73380</strong></a></td>
+                    <td>7</td>
+                    <td>4 rounds: double-free on reset, capacity double-subtraction, callback overwrite, silent transfer-failure drops, and exit-signal races; author <code>RobertLucian</code> verified root causes and rewrote tests.</td>
+                  </tr>
+                  <tr>
+                    <td><a href="https://github.com/vllm-project/vllm/pull/73499#issuecomment-7713451994"><strong>vLLM #73499</strong></a></td>
+                    <td>2</td>
+                    <td>Cross-version KV reuse on weight update and stale connector identifier reads (confirmed with new tests by <code>nataliekung</code>).</td>
+                  </tr>
+                  <tr>
+                    <td><a href="https://github.com/LMCache/LMCache/pull/7409#issuecomment-7654733674"><strong>LMCache #7409</strong></a></td>
+                    <td>2</td>
+                    <td>Premature session end and unreleased prefetch lock on cancel; publicly credited by author <code>xijiaat</code>.</td>
+                  </tr>
+                  <tr>
+                    <td><a href="https://github.com/LMCache/LMCache/pull/7414#issuecomment-7654536470"><strong>LMCache #7414</strong></a></td>
+                    <td>2</td>
+                    <td>Typos misreported as missing dependencies and spurious warnings on help invocation; plus follow-up reviews on <a href="https://github.com/vllm-project/vllm/pull/75456"><code>vLLM #75456</code></a> and <a href="https://github.com/LMCache/LMCache/pull/7495"><code>LMCache #7495</code></a>.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </details>
+      </section>
+
+      <!-- Writing -->
+      <section id="writing" class="surface card-section">
+        <div class="section-header">
+          <h2 class="section-title">Writing</h2>
+          <span class="section-note">Engineering Deep Dives</span>
+        </div>
+        <ul class="writing-list">
+          <li class="writing-item">
+            <span class="writing-date">2026-12-19</span>
+            <div>
+              <h3 class="writing-title"><a href="posts/rattle-591-wrong-yeses/">What 591 Wrong Yeses Tell Us About AI-Written Formal Verification</a></h3>
+              <p class="writing-deck">An end-to-end reading of <code>anthropics/rattle</code>’s soundness record: 21/31 false admissions in the cache rather than type theory, unverified boundaries above and below MIR, and the bug-planting discipline.</p>
+              <div class="writing-meta">
+                <span>Threat Model · Formal Verification</span>
+                <a class="lang-pill" href="posts/rattle-591-wrong-yeses/">EN</a>
+              </div>
+            </div>
+          </li>
+
+          <li class="writing-item">
+            <span class="writing-date">2026-12-18</span>
+            <div>
+              <h3 class="writing-title"><a href="posts/pure-cpu-kv-offload-conformance/">Testing Async KV-Offload Lifecycles on Pure CPU in &lt; 2 Seconds</a></h3>
+              <p class="writing-deck">Pairing real <code>Scheduler</code> + <code>BlockPool</code> transitions with invariants I1–I5 from vLLM RFC #74139 to catch pin leaks, refused NIXL DMA hazards, preemption races, and reset callbacks via 57.6 ms 100-seed fuzzing.</p>
+              <div class="writing-meta">
+                <span>Engineering Deep Dive · vLLM</span>
+                <a class="lang-pill" href="posts/pure-cpu-kv-offload-conformance/">EN</a>
+              </div>
+            </div>
+          </li>
+
+          <li class="writing-item">
+            <span class="writing-date">2026-12-18</span>
+            <div>
+              <h3 class="writing-title"><a href="posts/vllm-priority-preemption-kv-leak/">Anatomy of a Silent KV-Cache Leak in vLLM Priority Preemption (#73405)</a></h3>
+              <p class="writing-deck">How eager prefix hashing collided with same-step priority preemption to serve uncomputed GPU KV blocks across requests (H200-reproduced), and the rollback invariant that fixed it.</p>
+              <div class="writing-meta">
+                <span>Bug Postmortem · vLLM</span>
+                <a class="lang-pill" href="posts/vllm-priority-preemption-kv-leak/">EN</a>
+                <a class="lang-pill" href="posts/vllm-priority-preemption-kv-leak/zh/">中文</a>
+              </div>
+            </div>
+          </li>
+
+          <li class="writing-item">
+            <span class="writing-date">2026-12</span>
+            <div>
+              <h3 class="writing-title"><a href="posts/kv-offload-lifecycle-bugs/">Five Lifecycle Bug Classes in LLM KV Offloading — and a Unified Contract</a></h3>
+              <p class="writing-deck">A cross-codebase synthesis across vLLM, LMCache, SGLang, NIXL, and Mooncake covering pin leaks, teardown gaps, capacity drift, reset vs. late DMA races, and epoch-taint bugs.</p>
+              <div class="writing-meta">
+                <span>Survey · Conformance Contract</span>
+                <a class="lang-pill" href="posts/kv-offload-lifecycle-bugs/">EN</a>
+                <a class="lang-pill" href="posts/kv-offload-lifecycle-bugs/zh/">中文</a>
+              </div>
+            </div>
+          </li>
+        </ul>
+      </section>
+
+      <!-- Background & Outside Work -->
+      <section id="background" class="surface card-section">
+        <div class="section-header">
+          <h2 class="section-title">Background</h2>
+        </div>
+        <ul class="bg-list">
+          <li class="bg-item">
+            <div class="bg-main">
+              <strong>Chinese Academy of Sciences (CAS)</strong>
+              <span class="bg-sub">Ph.D. Student · AI Systems, LLM Infrastructure &amp; Compute-in-Memory Co-Design</span>
+            </div>
+            <span class="bg-date">Oct 2025 – Present</span>
+          </li>
+          <li class="bg-item">
+            <div class="bg-main">
+              <strong>Boston University</strong>
+              <span class="bg-sub">Ph.D. Program Admission with Full Fellowship (declined)</span>
+            </div>
+            <span class="bg-date">Sep 2025</span>
+          </li>
+          <li class="bg-item">
+            <div class="bg-main">
+              <strong>Tsinghua University</strong>
+              <span class="bg-sub">M.Eng. in Electronic Information · Second-Class Comprehensive Scholarship (Top 10%, Rank 3/30)</span>
+            </div>
+            <span class="bg-date">Sep 2020 – Jul 2023</span>
+          </li>
+        </ul>
+        <a class="pill-btn pill-btn--primary" href="assets/TongLiu_CV.pdf" target="_blank" rel="noopener">Download 1-Page AI Systems CV (PDF)</a>
+        <p class="outside-note">
+          <strong>Outside work:</strong> Swimming laps to reset between long debugging sessions, tinkering with multi-machine agent testbeds across Macs and Linux boxes, and reading crisp systems postmortems. Always happy to talk inference engines, verifiable sandboxes, or Lean 4—just send an email.
+        </p>
+      </section>
+    </main>
   </div>
+
+  <footer class="home-footer">
+    <span>© 2026 Tong Liu (刘通) · Updated Dec 2026</span>
+    <span>
+      <a href="https://github.com/TongLiu678">GitHub</a> ·
+      <a href="assets/TongLiu_CV.pdf">CV (PDF)</a> ·
+      <a href="mailto:tongliu6556@gmail.com">Email</a>
+    </span>
+  </footer>
+
+  <script>
+    (function () {
+      var root = document.documentElement;
+      var btn = document.querySelector(".theme-switch");
+      var nav = document.querySelector(".top-nav");
+      var tint = document.querySelector('meta[name="theme-color"]');
+
+      function syncButton() {
+        if (!btn) return;
+        var dark = root.getAttribute("data-theme") === "dark";
+        btn.setAttribute("aria-checked", dark ? "true" : "false");
+        if (tint) tint.setAttribute("content", dark ? "#111418" : "#FAF8F5");
+      }
+
+      syncButton();
+
+      if (btn) {
+        btn.addEventListener("click", function () {
+          var next = root.getAttribute("data-theme") === "dark" ? "light" : "dark";
+          root.classList.add("theme-switching");
+          root.setAttribute("data-theme", next);
+          try { localStorage.setItem("theme", next); } catch (e) {}
+          syncButton();
+          setTimeout(function () { root.classList.remove("theme-switching"); }, 320);
+        });
+      }
+
+      if (nav) {
+        function onScroll() {
+          nav.classList.toggle("is-scrolled", window.scrollY > 8);
+        }
+        window.addEventListener("scroll", onScroll, { passive: true });
+        onScroll();
+      }
+    })();
+  </script>
 </body>
 </html>
