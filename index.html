@@ -67,7 +67,7 @@
 
         <div class="status-badge">
           <span class="status-dot" aria-hidden="true"></span>
-          <span>Open to AI Infra &amp; Agent Sandbox internships and collaborations</span>
+          <span>Open to AI Infra &amp; LLM Systems opportunities and collaborations</span>
         </div>
       </div>
     </aside>
@@ -86,7 +86,7 @@
             “I build tools for running AI agents across machines. I want to be able to go for a swim, come back, and see which branches of an investigation actually advanced the original question—without running out of memory or drifting off the main trunk.”
           </blockquote>
           <p>
-            My upstream code runs inside the core serving stack used by frontier models such as DeepSeek-V3 and Qwen: <strong>13 merged PRs across 6 production repositories</strong> (<code>vLLM</code>, <code>LMCache</code>, <code>NVIDIA Dynamo NIXL</code>, <code>Lean Physlib</code>, and <code>EwokOS</code>), <strong>2 cited vLLM design RFCs</strong>, and <strong>15+ maintainer-confirmed bugfixes</strong> uncovered through peer code reviews.
+            My upstream code runs inside the core serving stack used by frontier models such as DeepSeek-V3 and Qwen: <strong>14 merged PRs across 6 production repositories</strong> (<code>vLLM</code>, <code>LMCache</code>, <code>NVIDIA Dynamo NIXL</code>, <code>Lean Physlib</code>, and <code>EwokOS</code>), <strong>2 cited vLLM design RFCs</strong>, and <strong>15+ maintainer-confirmed bugfixes</strong> uncovered through peer code reviews.
           </p>
         </div>
         <div class="focus-strip" aria-label="Focus areas">
@@ -131,7 +131,7 @@
       <section id="work" class="surface card-section">
         <div class="section-header">
           <h2 class="section-title">Selected Work</h2>
-          <span class="section-note">3 Pillars · 13 Merged PRs</span>
+          <span class="section-note">3 Pillars · 14 Merged PRs</span>
         </div>
 
         <div class="work-pillars">
@@ -153,12 +153,12 @@
 
           <article class="pillar-card">
             <p class="pillar-eyebrow">02 · Verifiable Agent Sandboxes &amp; Differential Review Gates</p>
-            <h3><code>review-gate</code>, <code>OpenEnv</code> / <code>Harbor</code> &amp; Fast-Path Control Planes</h3>
+            <h3>Differential-Witness PR Sandbox, <code>OpenEnv</code> / <code>Harbor</code> &amp; Fast-Path Control Planes</h3>
             <p>
-              Built <code>review-gate</code>, an isolated <code>python3 -I</code> differential Auto-Witness runner and per-maintainer twin that turns real PR histories into executable regression checks, plus SWE-bench false-pass isolation (126 screening vs. 45 hidden tests). Paired with typed <code>OpenEnv</code> / <code>Harbor</code> sandbox compilation and zero-dependency MCP gating (<code>cps-plane</code>).
+              Built an isolated <code>python3 -I</code> differential Auto-Witness runner with historical reviewer calibration that turns real PR histories into executable regression checks, plus SWE-bench false-pass isolation (126 screening vs. 45 hidden tests). Paired with typed <code>OpenEnv</code> / <code>Harbor</code> sandbox compilation and zero-dependency stdio MCP fast-path gating.
             </p>
             <p class="pillar-metrics">
-              <strong>Impact:</strong> Offline FPR <strong>−29.1 pp</strong> · Colab L4 Qwen-14B F<sub>0.5</sub> <strong>0 → 0.7292</strong> · Twin AUC <strong>0.8900</strong> (10.0% clean FPR) · <strong>12/12</strong> forged-candidate rejection · <code>cps-plane</code> bypassed <strong>91.51%</strong> of 3,417 items at 0 LLM tokens (<strong>−96.67%</strong> est. tokens).
+              <strong>Impact:</strong> Offline FPR <strong>−29.1 pp</strong> · Colab L4 Qwen-14B F<sub>0.5</sub> <strong>0 → 0.7292</strong> · Calibrated holdout AUC <strong>0.8900</strong> (10.0% clean FPR) · <strong>12/12</strong> forged-candidate rejection · MCP fast-path bypassed <strong>91.51%</strong> of 3,417 items at 0 LLM tokens (<strong>−96.67%</strong> est. tokens).
             </p>
             <div class="pillar-links">
               <a class="micro-pill" href="https://github.com/vllm-project/vllm/issues/74140" target="_blank" rel="noopener">Tree-Pinning RFC #74140 ↗</a>
@@ -173,7 +173,7 @@
               Completed an <code>8×8</code> INT4 digital CIM standard-cell P&amp;R flow and a 4-tile 64-branch <code>Tree-KV CIM</code> Verilog-2005 RTL cluster driven by real <code>TreeSteer</code> traces. Combined Yosys + Z3 SMT safe envelopes, unbounded <em>k</em>-induction on <code>tree_kv_mvcc_hardened</code>, Lean 4 <code>Physlib</code> proofs, and <code>EwokOS</code> GPU driver hardening.
             </p>
             <p class="pillar-metrics">
-              <strong>Impact:</strong> <strong>2×</strong> faster CIM core latency (320 → 160 ns, +15.1% area) · <strong>65,315</strong> Yosys cells (0 warnings) · SRAM overflow <strong>5,144 → 0</strong> · SMT proofs over <strong>2<sup>140</sup></strong> inputs · 2 Physlib + 3 EwokOS PRs merged.
+              <strong>Impact:</strong> <strong>2×</strong> faster CIM core latency (320 → 160 ns, +15.1% area) · <strong>65,315</strong> Yosys cells (0 warnings) · SRAM overflow <strong>5,144 → 0</strong> · SMT proofs over <strong>2<sup>140</sup></strong> inputs · 3 Physlib + 3 EwokOS PRs merged.
             </p>
             <div class="pillar-links">
               <a class="micro-pill" href="https://github.com/leanprover-community/physlib/pull/2325" target="_blank" rel="noopener">physlib #2325 ↗</a>
@@ -184,7 +184,7 @@
         </div>
 
         <details class="ledger">
-          <summary>Full Upstream Contribution Ledger (13 Merged PRs · 2 RFCs · 15+ Review Fixes)</summary>
+          <summary>Full Upstream Contribution Ledger (14 Merged PRs · 2 RFCs · 15+ Review Fixes)</summary>
           <div class="ledger-body">
             <h4 style="margin: 0.9rem 0 0.45rem; font-size: 0.95rem;">Merged PRs &amp; Design RFCs</h4>
             <div class="table-wrap">
@@ -227,9 +227,10 @@
                     <td><strong>Lean Physlib</strong></td>
                     <td>
                       <a href="https://github.com/leanprover-community/physlib/pull/2325">#2325</a>,
+                      <a href="https://github.com/leanprover-community/physlib/pull/2375">#2375</a>,
                       <a href="https://github.com/leanprover-community/physlib/pull/2374">#2374</a>
                     </td>
-                    <td>Bundled <code>StokesVector</code> &amp; polarization cone properties (26 lemmas, 6 canonical states) co-reviewed with Zhi Kai Pong; lint cleanup across 18 modules.</td>
+                    <td>Bundled <code>StokesVector</code> &amp; polarization cone properties (26 lemmas, 6 canonical states), unpolarized sums of polarized Stokes vectors, and lint cleanup across 18 modules.</td>
                   </tr>
                   <tr>
                     <td><strong>EwokOS</strong></td>
