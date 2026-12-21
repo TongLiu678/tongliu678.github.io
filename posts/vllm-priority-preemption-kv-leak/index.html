@@ -108,7 +108,7 @@
       </p>
       <ul>
         <li>
-          <strong>Cross-implementation parity:</strong> Right after <code>#73405</code> merged, maintainer <code>@njhill</code> flagged the invariant for the upcoming Rust KV cache manager (<a href="https://github.com/vllm-project/vllm/pull/72882"><code>#72882</code></a>), so both Python and Rust implementations stay aligned.
+          <strong>Rust KV cache manager.</strong> When <code>#73405</code> merged, <a href="https://github.com/vllm-project/vllm/pull/73405#issuecomment-7781178654">@njhill flagged the change</a> for the Rust team. In <a href="https://github.com/vllm-project/vllm/pull/72882#issuecomment-7790563419">my comment on #72882</a>, I proposed applying the same eviction rule in Rust and suggested a regression test to compare the two implementations.
         </li>
         <li>
           <strong>Automated lifecycle verification:</strong> We folded this rollback pattern into the broader <strong>Unified KV Offload Lifecycle Contract (I1–I5)</strong> in <a href="https://github.com/vllm-project/vllm/issues/74139">vLLM RFC #74139</a> (Phase 1 pure-CPU harness open at <a href="https://github.com/vllm-project/vllm/pull/74929"><code>#74929</code></a>) and our standalone open-source conformance suite <a href="https://github.com/TongLiu678/kv-lifecycle-conformance"><code>kv-lifecycle-conformance</code></a>.

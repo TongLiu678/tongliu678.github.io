@@ -108,7 +108,7 @@
       </p>
       <ul>
         <li>
-          <strong>跨实现同步：</strong><code>#73405</code> 合入后，维护者 <code>@njhill</code> 立刻将这一语义同步给了正在推进的 Rust KV Cache Manager（<a href="https://github.com/vllm-project/vllm/pull/72882"><code>#72882</code></a>），确保 Python 与 Rust 版本保持一致。
+          <strong>Rust 版本的后续建议。</strong><code>#73405</code> 合入时，<a href="https://github.com/vllm-project/vllm/pull/73405#issuecomment-7781178654">@njhill 提醒了 Rust 版本的开发者</a>。我在 <a href="https://github.com/vllm-project/vllm/pull/72882#issuecomment-7790563419">#72882 的讨论中</a>建议 Rust 缓存管理器采用相同的驱逐规则，并给出可用于对照两种实现的回归测试。
         </li>
         <li>
           <strong>用纯 CPU 状态机自动化拦截：</strong>我们把这类生命周期不变量沉淀进了 <a href="https://github.com/vllm-project/vllm/issues/74139">vLLM RFC #74139</a> 的 <strong>统一生命周期契约（I1–I5）</strong>（Phase 1 纯 CPU 套件在 <a href="https://github.com/vllm-project/vllm/pull/74929"><code>#74929</code></a>），并开源了独立复现脚手架 <a href="https://github.com/TongLiu678/kv-lifecycle-conformance"><code>kv-lifecycle-conformance</code></a>，在不到 2 秒的纯 CPU 随机交错测试里就能抓出同 step 抢占与 reset 竞态。

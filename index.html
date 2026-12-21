@@ -86,7 +86,7 @@
             “I build tools for running AI agents across machines. I want to be able to go for a swim, come back, and see which branches of an investigation actually advanced the original question—without running out of memory or drifting off the main trunk.”
           </blockquote>
           <p>
-            My upstream code runs inside the core serving stack used by frontier models such as DeepSeek-V3 and Qwen: <strong>14 merged PRs across 6 production repositories</strong> (<code>vLLM</code>, <code>LMCache</code>, <code>NVIDIA Dynamo NIXL</code>, <code>Lean Physlib</code>, and <code>EwokOS</code>), <strong>2 cited vLLM design RFCs</strong>, and <strong>15+ maintainer-confirmed bugfixes</strong> uncovered through peer code reviews.
+            My upstream code runs inside the core serving stack used by frontier models such as DeepSeek-V3 and Qwen: <strong>14 merged PRs across 6 production repositories</strong> (<code>vLLM</code>, <code>LMCache</code>, <code>NVIDIA Dynamo NIXL</code>, <code>Lean Physlib</code>, and <code>EwokOS</code>), <strong>2 vLLM design RFCs</strong>, and <strong>15+ maintainer-confirmed bugfixes</strong> uncovered through peer code reviews.
           </p>
         </div>
         <div class="focus-strip" aria-label="Focus areas">
@@ -106,7 +106,7 @@
         <ul class="news-list">
           <li class="news-item">
             <span class="news-date">2026.12</span>
-            <span><a href="https://github.com/vllm-project/vllm/pull/73405">vLLM #73405</a> merged: fixed silent cross-request KV leakage under same-step priority preemption — independently reproduced on H200 and <strong>synced to vLLM's Rust implementation</strong> post-merge.</span>
+            <span><a href="https://github.com/vllm-project/vllm/pull/73405">vLLM #73405</a> fixed cross-request KV leakage under same-step priority preemption. A contributor <a href="https://github.com/vllm-project/vllm/pull/73405#issuecomment-7728573549">verified the fix on H200</a>. I <a href="https://github.com/vllm-project/vllm/pull/72882#issuecomment-7790563419">proposed the same check for the Rust KV cache manager</a>.</span>
           </li>
           <li class="news-item">
             <span class="news-date">2026.12</span>
@@ -142,7 +142,7 @@
               Shipped lifecycle, ARC eviction, and async-handle fixes into PyTorch-ecosystem serving stacks (vLLM, LMCache, NVIDIA NIXL). Built <code>TreeSteer</code> and <code>Borrow-Federated-LLM</code> from real high-intensity agent workloads (hundreds of billions of cached tokens, ~2,000 turns/day) with task-tree hot drift correction and bidirectional USB-C KV borrowing.
             </p>
             <p class="pillar-metrics">
-              <strong>Impact:</strong> 5 vLLM + 2 LMCache + 1 NIXL PRs merged · <strong>22</strong> live sessions hot-corrected · <strong>10.19×</strong> USB-C KV-borrow TTFT speedup · <strong>1.87×</strong> INT8 PD throughput (<strong>1.1 ms</strong> put tail wait) · <strong>69.16%</strong> APC hit rate across 3,826 multi-lens requests.
+              <strong>Impact:</strong> 5 vLLM + 2 LMCache + 1 NIXL PRs merged · <strong>22</strong> live sessions hot-corrected · <strong>10.19×</strong> USB-C KV-borrow TTFT speedup · Dual-M4 prefill/decode throughput relative to a single-device sequential baseline was <strong>1.87×</strong> for bulk FP16 and <strong>1.79×</strong> for streaming INT8 (<strong>1.1 ms</strong> KV put wait) · <strong>69.16%</strong> APC hit rate across 3,826 multi-lens requests.
             </p>
             <div class="pillar-links">
               <a class="micro-pill" href="https://github.com/TongLiu678/kv-lifecycle-conformance" target="_blank" rel="noopener">kv-lifecycle-conformance ↗</a>
@@ -208,7 +208,7 @@
                       RFCs <a href="https://github.com/vllm-project/vllm/issues/74139">#74139</a>,
                       <a href="https://github.com/vllm-project/vllm/issues/74140">#74140</a>
                     </td>
-                    <td>Priority preemption uncomputed-block eviction (H200-reproduced, synced to Rust impl), shared T1 ARC prefix tracking (co-iterated with <code>orozery</code>), <code>HIT_PENDING</code> residency, NIXL handle cleanup, zero-hit plan release, and conformance PR (<a href="https://github.com/vllm-project/vllm/pull/74929">#74929</a>).</td>
+                    <td>Priority preemption uncomputed-block eviction (independently verified on H200), shared T1 ARC prefix tracking (co-iterated with <code>orozery</code>), <code>HIT_PENDING</code> residency, NIXL handle cleanup, zero-hit plan release, and conformance PR (<a href="https://github.com/vllm-project/vllm/pull/74929">#74929</a>).</td>
                   </tr>
                   <tr>
                     <td><strong>LMCache</strong></td>
