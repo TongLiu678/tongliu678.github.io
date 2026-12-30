@@ -86,7 +86,7 @@
             “I build tools for running AI agents across machines. I want to be able to go for a swim, come back, and see which branches of an investigation actually advanced the original question—without running out of memory or drifting off the main trunk.”
           </blockquote>
           <p>
-            My upstream code runs inside the core serving stack used by frontier models such as DeepSeek-V3 and Qwen: <strong>14 merged PRs across 6 production repositories</strong> (<code>vLLM</code>, <code>LMCache</code>, <code>NVIDIA Dynamo NIXL</code>, <code>Lean Physlib</code>, and <code>EwokOS</code>), <strong>2 vLLM design RFCs</strong>, and <strong>15+ maintainer-confirmed bugfixes</strong> uncovered through peer code reviews.
+            I have <strong>20 merged PRs across 6 upstream repositories</strong>. Nine are in LLM inference infrastructure (<code>vLLM</code>, <code>LMCache</code> and <code>NVIDIA Dynamo NIXL</code>), eight in <code>Lean Physlib</code> and three across two <code>EwokOS</code> repositories. I also authored <strong>2 vLLM design RFCs</strong> and identified bugs through code review that led to <strong>15+ maintainer-confirmed fixes</strong>.
           </p>
         </div>
         <div class="focus-strip" aria-label="Focus areas">
@@ -131,7 +131,7 @@
       <section id="work" class="surface card-section">
         <div class="section-header">
           <h2 class="section-title">Selected Work</h2>
-          <span class="section-note">3 Pillars · 14 Merged PRs</span>
+          <span class="section-note">3 Pillars · 20 Merged PRs</span>
         </div>
 
         <div class="work-pillars">
@@ -142,7 +142,7 @@
               Shipped lifecycle, ARC eviction, and async-handle fixes into PyTorch-ecosystem serving stacks (vLLM, LMCache, NVIDIA NIXL). Built <code>TreeSteer</code> and <code>Borrow-Federated-LLM</code> from real high-intensity agent workloads (hundreds of billions of cached tokens, ~2,000 turns/day) with task-tree hot drift correction and bidirectional USB-C KV borrowing.
             </p>
             <p class="pillar-metrics">
-              <strong>Impact:</strong> 5 vLLM + 2 LMCache + 1 NIXL PRs merged · <strong>22</strong> live sessions hot-corrected · <strong>10.19×</strong> USB-C KV-borrow TTFT speedup · Dual-M4 prefill/decode throughput relative to a single-device sequential baseline was <strong>1.87×</strong> for bulk FP16 and <strong>1.79×</strong> for streaming INT8 (<strong>1.1 ms</strong> KV put wait) · <strong>69.16%</strong> APC hit rate across 3,826 multi-lens requests.
+              <strong>Impact:</strong> 6 vLLM + 2 LMCache + 1 NIXL PRs merged · <strong>22</strong> live sessions hot-corrected · <strong>10.19×</strong> USB-C KV-borrow TTFT speedup · Dual-M4 prefill/decode throughput relative to a single-device sequential baseline was <strong>1.87×</strong> for bulk FP16 and <strong>1.79×</strong> for streaming INT8 (<strong>1.1 ms</strong> KV put wait) · <strong>69.16%</strong> APC hit rate across 3,826 multi-lens requests.
             </p>
             <div class="pillar-links">
               <a class="micro-pill" href="https://github.com/TongLiu678/kv-lifecycle-conformance" target="_blank" rel="noopener">kv-lifecycle-conformance ↗</a>
@@ -173,7 +173,7 @@
               Completed an <code>8×8</code> INT4 digital CIM standard-cell P&amp;R flow and a 4-tile 64-branch <code>Tree-KV CIM</code> Verilog-2005 RTL cluster driven by real <code>TreeSteer</code> traces. Combined Yosys + Z3 SMT safe envelopes, unbounded <em>k</em>-induction on <code>tree_kv_mvcc_hardened</code>, Lean 4 <code>Physlib</code> proofs, and <code>EwokOS</code> GPU driver hardening.
             </p>
             <p class="pillar-metrics">
-              <strong>Impact:</strong> <strong>2×</strong> faster CIM core latency (320 → 160 ns, +15.1% area) · <strong>65,315</strong> Yosys cells (0 warnings) · SRAM overflow <strong>5,144 → 0</strong> · SMT proofs over <strong>2<sup>140</sup></strong> inputs · 3 Physlib + 3 EwokOS PRs merged.
+              <strong>Impact:</strong> <strong>2×</strong> faster CIM core latency (320 → 160 ns, +15.1% area) · <strong>65,315</strong> Yosys cells (0 warnings) · SRAM overflow <strong>5,144 → 0</strong> · SMT proofs over <strong>2<sup>140</sup></strong> inputs · 8 Physlib + 3 EwokOS PRs merged.
             </p>
             <div class="pillar-links">
               <a class="micro-pill" href="https://github.com/leanprover-community/physlib/pull/2325" target="_blank" rel="noopener">physlib #2325 ↗</a>
@@ -184,7 +184,7 @@
         </div>
 
         <details class="ledger">
-          <summary>Full Upstream Contribution Ledger (14 Merged PRs · 2 RFCs · 15+ Review Fixes)</summary>
+          <summary>Full Upstream Contribution Ledger (20 Merged PRs · 2 RFCs · 15+ Review Fixes)</summary>
           <div class="ledger-body">
             <h4 style="margin: 0.9rem 0 0.45rem; font-size: 0.95rem;">Merged PRs &amp; Design RFCs</h4>
             <div class="table-wrap">
@@ -204,11 +204,12 @@
                       <a href="https://github.com/vllm-project/vllm/pull/72328">#72328</a>,
                       <a href="https://github.com/vllm-project/vllm/pull/72419">#72419</a>,
                       <a href="https://github.com/vllm-project/vllm/pull/73333">#73333</a>,
-                      <a href="https://github.com/vllm-project/vllm/pull/73351">#73351</a><br>
+                      <a href="https://github.com/vllm-project/vllm/pull/73351">#73351</a>,
+                      <a href="https://github.com/vllm-project/vllm/pull/73298">#73298</a><br>
                       RFCs <a href="https://github.com/vllm-project/vllm/issues/74139">#74139</a>,
                       <a href="https://github.com/vllm-project/vllm/issues/74140">#74140</a>
                     </td>
-                    <td>Priority preemption uncomputed-block eviction (independently verified on H200), shared T1 ARC prefix tracking (co-iterated with <code>orozery</code>), <code>HIT_PENDING</code> residency, NIXL handle cleanup, zero-hit plan release, and conformance PR (<a href="https://github.com/vllm-project/vllm/pull/74929">#74929</a>).</td>
+                    <td>Priority preemption uncomputed-block eviction (independently verified on H200), shared T1 ARC prefix tracking (co-iterated with <code>orozery</code>), <code>HIT_PENDING</code> residency, NIXL handle cleanup, zero-hit plan release, and P2P store result reporting on shutdown and abort.</td>
                   </tr>
                   <tr>
                     <td><strong>LMCache</strong></td>
@@ -228,9 +229,14 @@
                     <td>
                       <a href="https://github.com/leanprover-community/physlib/pull/2325">#2325</a>,
                       <a href="https://github.com/leanprover-community/physlib/pull/2375">#2375</a>,
-                      <a href="https://github.com/leanprover-community/physlib/pull/2374">#2374</a>
+                      <a href="https://github.com/leanprover-community/physlib/pull/2374">#2374</a>,
+                      <a href="https://github.com/leanprover-community/physlib/pull/2376">#2376</a>,
+                      <a href="https://github.com/leanprover-community/physlib/pull/2377">#2377</a>,
+                      <a href="https://github.com/leanprover-community/physlib/pull/2454">#2454</a>,
+                      <a href="https://github.com/leanprover-community/physlib/pull/2455">#2455</a>,
+                      <a href="https://github.com/leanprover-community/physlib/pull/2456">#2456</a>
                     </td>
-                    <td>Bundled <code>StokesVector</code> &amp; polarization cone properties (26 lemmas, 6 canonical states), unpolarized sums of polarized Stokes vectors, and lint cleanup across 18 modules.</td>
+                    <td>Seven optics PRs cover Stokes vectors, polarization cones, Jones and coherency matrices, and the Fresnel equations and their limits. They include a proof of energy conservation for any incident Jones vector at a planar dielectric interface. One further PR removes redundant imports across 18 modules.</td>
                   </tr>
                   <tr>
                     <td><strong>EwokOS</strong></td>
